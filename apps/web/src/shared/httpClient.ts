@@ -1,0 +1,187 @@
+import type {
+  AskResponse,
+  AuthResponse,
+  ChatMessageDto,
+  LeaderboardEntry,
+  MatchSummary,
+  PaginatedBallsResponse,
+  PredictionBucket,
+  PredictionDto,
+} from '@crcibuzz/contracts';
+
+const TOKEN_KEY = 'crcibuzz_token';
+const REFRESH_KEY = 'crcibuzz_refresh';
+const USER_KEY = 'crcibuzz_user';
+
+export interface StoredSession {
+  token: string;
+  refreshToken: string;
+  user: AuthResponse['user'];
+}
+
+export function loadStoredSession(): StoredSession | null {
+  try {
+    const token = localStorage.getItem(TOKEN_KEY);
+    const refreshToken = localStorage.getItem(REFRESH_KEY);
+    const userRaw = localStorage.getItem(USER_KEY);
+    if (!token || !refreshToken || !userRaw) return null;
+    return { token, refreshToken, user: JSON.parse(userRaw) as AuthResponse['user'] };
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredSession(session: AuthResponse | null): void {
+  if (!session) {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(REFRESH_KEY);
+    localStorage.removeItem(USER_KEY);
+    return;
+  }
+  localStorage.setItem(TOKEN_KEY, session.token);
+  localStorage.setItem(REFRESH_KEY, session.refreshToken);
+  localStorage.setItem(USER_KEY, JSON.stringify(session.user));
+}
+
+async function parseErrorMessage(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as { message?: string | string[] };
+    if (Array.isArray(body.message)) return body.message.join(', ');
+    if (typeof body.message === 'string') return body.message;
+  } catch {
+    // ignore
+  }
+  return `Request failed (${res.status})`;
+}
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  retryOnAuth = true,
+): Promise<T> {
+  const session = loadStoredSession();
+  const headers = new Headers(options.headers);
+  if (!headers.has('Content-Type') && options.body) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (session?.token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${session.token}`);
+  }
+
+  const res = await fetch(path, { ...options, headers });
+
+  if (res.status === 401 && retryOnAuth && session?.refreshToken) {
+    const refreshed = await fetch('/api/auth/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken: session.refreshToken }),
+    });
+    if (refreshed.ok) {
+      const nextSession = (await refreshed.json()) as AuthResponse;
+      saveStoredSession(nextSession);
+      return request<T>(path, options, false);
+    }
+    saveStoredSession(null);
+  }
+
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res));
+  }
+  return (await res.json()) as T;
+}
+
+export const httpClient = {
+  signup: async (email: string, password: string, name: string) => {
+    const res = await request<AuthResponse>(
+      '/api/auth/signup',
+      { method: 'POST', body: JSON.stringify({ email, password, name }) },
+      false,
+    );
+    saveStoredSession(res);
+    return res;
+  },
+
+  login: async (email: string, password: string) => {
+    const res = await request<AuthResponse>(
+      '/api/auth/login',
+      { method: 'POST', body: JSON.stringify({ email, password }) },
+      false,
+    );
+    saveStoredSession(res);
+    return res;
+  },
+
+  logout: async () => {
+    const session = loadStoredSession();
+    if (session?.refreshToken) {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken: session.refreshToken }),
+      }).catch(() => undefined);
+    }
+    saveStoredSession(null);
+  },
+
+  getMatches: () => request<MatchSummary[]>('/api/matches'),
+
+  getBalls: (matchId: string, since = 0, limit = 50) =>
+    request<PaginatedBallsResponse>(
+      `/api/matches/${encodeURIComponent(matchId)}/balls?since=${since}&limit=${limit}`,
+    ),
+
+  createPrediction: (
+    matchId: string,
+    innings: 1 | 2,
+    over: number,
+    bucket: PredictionBucket,
+  ) =>
+    request<PredictionDto>(`/api/matches/${encodeURIComponent(matchId)}/predictions`, {
+      method: 'POST',
+      body: JSON.stringify({ innings, over, bucket }),
+    }),
+
+  getLeaderboard: (matchId: string) =>
+    request<LeaderboardEntry[]>(
+      `/api/matches/${encodeURIComponent(matchId)}/leaderboard`,
+    ),
+
+  getChat: (matchId: string) =>
+    request<ChatMessageDto[]>(`/api/matches/${encodeURIComponent(matchId)}/chat`),
+
+  postChat: (matchId: string, text: string) =>
+    request<ChatMessageDto>(`/api/matches/${encodeURIComponent(matchId)}/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
+
+  reportChat: (matchId: string, messageId: string, reason: string) =>
+    request<{ ok: true }>(
+      `/api/matches/${encodeURIComponent(matchId)}/chat/${encodeURIComponent(messageId)}/report`,
+      { method: 'POST', body: JSON.stringify({ reason }) },
+    ),
+
+  blockUser: (matchId: string, targetUserId: string) =>
+    request<{ ok: true }>(
+      `/api/matches/${encodeURIComponent(matchId)}/chat/block/${encodeURIComponent(targetUserId)}`,
+      { method: 'POST' },
+    ),
+
+  askMatch: (matchId: string, question: string) =>
+    request<AskResponse>(`/api/matches/${encodeURIComponent(matchId)}/ask`, {
+      method: 'POST',
+      body: JSON.stringify({ question }),
+    }),
+
+  adminSimulate: (
+    matchId: string,
+    payload?: { oversPerInnings?: number; advance?: boolean },
+  ) =>
+    request<{ configuredNextOvers?: number; cycleStarted?: boolean }>(
+      `/api/matches/${encodeURIComponent(matchId)}/simulate`,
+      {
+        method: 'POST',
+        body: payload ? JSON.stringify(payload) : undefined,
+      },
+    ),
+};

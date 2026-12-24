@@ -1,0 +1,33 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: crcibuzz-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: crcibuzz
+      POSTGRES_PASSWORD: crcibuzz
+      POSTGRES_DB: crcibuzz
+    ports:
+      - "5432:5432"
+    volumes:
+      - crcibuzz_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U crcibuzz -d crcibuzz"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: crcibuzz-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  crcibuzz_pgdata:
