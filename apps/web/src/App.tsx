@@ -7,7 +7,7 @@ import type {
   WsServerFrame,
 } from '@crcibuzz/contracts';
 import { AskPanel } from './features/ask/AskPanel';
-import { AuthModal } from './features/auth/AuthModal';
+import { AuthPage, type AuthMode } from './features/auth/AuthPage';
 import { BallFeed } from './features/ball-feed/BallFeed';
 import { ChatPanel } from './features/chat/ChatPanel';
 import { EngagementPanel } from './features/engagement/EngagementPanel';
@@ -15,17 +15,30 @@ import { Scoreboard } from './features/scoreboard/Scoreboard';
 import {
   httpClient,
   loadStoredSession,
+  saveStoredSession,
+  setOnSessionCleared,
   type StoredSession,
 } from './shared/httpClient';
 import { MatchWsClient, type ConnectionState } from './shared/wsClient';
 
 type MobileTab = 'feed' | 'quiz' | 'chat' | 'ask';
+type AppRoute = { page: 'match' } | { page: 'auth'; mode: AuthMode };
+
+function readRouteFromLocation(): AppRoute {
+  const { pathname, search } = window.location;
+  if (pathname === '/auth') {
+    const params = new URLSearchParams(search);
+    const mode = params.get('mode') === 'signup' ? 'signup' : 'login';
+    return { page: 'auth', mode };
+  }
+  return { page: 'match' };
+}
 
 export function App() {
+  const [route, setRoute] = useState<AppRoute>(() => readRouteFromLocation());
   const [session, setSession] = useState<StoredSession | null>(() =>
     loadStoredSession(),
   );
-  const [showAuthModal, setShowAuthModal] = useState(false);
   const [activeTab, setActiveTab] = useState<MobileTab>('feed');
 
   const [match, setMatch] = useState<MatchSummary | null>(null);
@@ -182,13 +195,68 @@ export function App() {
     void refreshChat();
   }, [refreshChat]);
 
+  const navigateToAuth = useCallback((mode: AuthMode = 'login') => {
+    const nextUrl = `/auth?mode=${mode}`;
+    if (window.location.pathname + window.location.search !== nextUrl) {
+      window.history.pushState({}, '', nextUrl);
+    }
+    setRoute({ page: 'auth', mode });
+  }, []);
+
+  const navigateToMatch = useCallback(() => {
+    if (window.location.pathname !== '/') {
+      window.history.pushState({}, '', '/');
+    }
+    setRoute({ page: 'match' });
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => setRoute(readRouteFromLocation());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    setOnSessionCleared(() => {
+      setSession(null);
+      setChatMessages([]);
+    });
+    return () => setOnSessionCleared(null);
+  }, []);
+
+  useEffect(() => {
+    const stored = loadStoredSession();
+    if (!stored) return;
+    let active = true;
+    httpClient
+      .me()
+      .then((res) => {
+        if (!active) return;
+        const latest = loadStoredSession();
+        if (!latest) return;
+        const synced = { ...latest, user: res.user };
+        saveStoredSession(synced);
+        setSession(synced);
+      })
+      .catch(() => {
+        if (!active) return;
+        if (!loadStoredSession()) {
+          setSession(null);
+          setChatMessages([]);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   function handleAuthSuccess(auth: AuthResponse) {
     setSession({
       token: auth.token,
       refreshToken: auth.refreshToken,
       user: auth.user,
     });
-    setShowAuthModal(false);
+    navigateToMatch();
     wsClientRef.current?.authenticate(auth.token);
   }
 
@@ -196,6 +264,7 @@ export function App() {
     await httpClient.logout();
     setSession(null);
     setChatMessages([]);
+    wsClientRef.current?.reconnect();
   }
 
   async function handleAdminSimulate(configureOnly: boolean) {
@@ -216,6 +285,17 @@ export function App() {
     } catch (err) {
       setAdminNotice((err as Error).message);
     }
+  }
+
+  if (route.page === 'auth') {
+    return (
+      <AuthPage
+        initialMode={route.mode}
+        onModeChange={(nextMode) => navigateToAuth(nextMode)}
+        onBack={navigateToMatch}
+        onSuccess={handleAuthSuccess}
+      />
+    );
   }
 
   return (
@@ -246,13 +326,22 @@ export function App() {
                 </button>
               </>
             ) : (
-              <button
-                type="button"
-                onClick={() => setShowAuthModal(true)}
-                className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
-              >
-                Sign in
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => navigateToAuth('login')}
+                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                >
+                  Sign in
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateToAuth('signup')}
+                  className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                >
+                  Sign up
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -356,7 +445,7 @@ export function App() {
             <EngagementPanel
               match={match}
               isAuthenticated={session !== null}
-              onRequireAuth={() => setShowAuthModal(true)}
+              onRequireAuth={() => navigateToAuth('login')}
             />
           </div>
 
@@ -367,7 +456,7 @@ export function App() {
                 messages={chatMessages}
                 currentUserId={session?.user.id ?? null}
                 isAuthenticated={session !== null}
-                onRequireAuth={() => setShowAuthModal(true)}
+                onRequireAuth={() => navigateToAuth('login')}
                 onRefreshChat={() => void refreshChat()}
               />
             </div>
@@ -376,19 +465,12 @@ export function App() {
               <AskPanel
                 matchId={match?.id ?? 'demo'}
                 isAuthenticated={session !== null}
-                onRequireAuth={() => setShowAuthModal(true)}
+                onRequireAuth={() => navigateToAuth('login')}
               />
             </div>
           </div>
         </div>
       </main>
-
-      {showAuthModal && (
-        <AuthModal
-          onClose={() => setShowAuthModal(false)}
-          onSuccess={handleAuthSuccess}
-        />
-      )}
     </div>
   );
 }

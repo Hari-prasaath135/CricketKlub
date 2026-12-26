@@ -47,12 +47,24 @@ export const AuthUserSchema = z.object({
 });
 export type AuthUser = z.infer<typeof AuthUserSchema>;
 
+export const SignupResponseSchema = z.object({
+  message: z.string(),
+  user: AuthUserSchema,
+});
+export type SignupResponse = z.infer<typeof SignupResponseSchema>;
+
 export const AuthResponseSchema = z.object({
+  message: z.string().optional(),
   token: z.string(),
   refreshToken: z.string(),
   user: AuthUserSchema,
 });
 export type AuthResponse = z.infer<typeof AuthResponseSchema>;
+
+export const MeResponseSchema = z.object({
+  user: AuthUserSchema,
+});
+export type MeResponse = z.infer<typeof MeResponseSchema>;
 
 // --- Match & Balls ---
 

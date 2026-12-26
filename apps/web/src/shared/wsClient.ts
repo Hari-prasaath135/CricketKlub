@@ -42,6 +42,21 @@ export class MatchWsClient {
     }
   }
 
+  reconnect(): void {
+    if (this.closedByUser) return;
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    const oldWs = this.ws;
+    this.ws = null;
+    if (oldWs) {
+      oldWs.onclose = null;
+      oldWs.close();
+    }
+    this.openSocket();
+  }
+
   private openSocket(): void {
     const since = this.callbacks.getLastAppliedSeq();
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';

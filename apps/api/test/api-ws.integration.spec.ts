@@ -44,21 +44,34 @@ describe('Crcibuzz API & Native WS Integration', () => {
       .expect(201);
 
     expect(signup.body.user.role).toBe('FAN');
-    expect(signup.body.token).toBeTruthy();
-    expect(signup.body.refreshToken).toBeTruthy();
+    expect(signup.body.token).toBeUndefined();
+    expect(signup.body.refreshToken).toBeUndefined();
+
+    const login = await request(baseUrl)
+      .post('/api/auth/login')
+      .send({ email, password: 'Password123!' })
+      .expect(200);
+    expect(login.body.message).toBe('User Logged in Successfully');
+    expect(login.body.token).toBeTruthy();
+    expect(login.body.refreshToken).toBeTruthy();
 
     // Fan cannot trigger simulation
     await request(baseUrl)
       .post('/api/matches/demo/simulate')
-      .set('Authorization', `Bearer ${signup.body.token}`)
+      .set('Authorization', `Bearer ${login.body.token}`)
       .expect(403);
 
-    // Refresh token rotation works
+    // Refresh token rotation works and invalidates old token
     const refreshed = await request(baseUrl)
       .post('/api/auth/refresh')
-      .send({ refreshToken: signup.body.refreshToken })
+      .send({ refreshToken: login.body.refreshToken })
       .expect(200);
     expect(refreshed.body.token).toBeTruthy();
+
+    await request(baseUrl)
+      .post('/api/auth/refresh')
+      .send({ refreshToken: login.body.refreshToken })
+      .expect(401);
 
     // Seeded admin account can simulate
     const adminLogin = await request(baseUrl)
@@ -77,17 +90,35 @@ describe('Crcibuzz API & Native WS Integration', () => {
   });
 
   it('replays missed balls in order over native WS and supports post-connect auth', async () => {
-    const frames: Array<{ type: string; seq?: number }> = [];
+    const email = `ws-replay-${Date.now()}@example.com`;
+    await request(baseUrl)
+      .post('/api/auth/signup')
+      .send({ email, password: 'Password123!', name: 'WS Replay Fan' })
+      .expect(201);
+
+    const login = await request(baseUrl)
+      .post('/api/auth/login')
+      .send({ email, password: 'Password123!' })
+      .expect(200);
+
+    const frames: Array<{ type: string; seq?: number; highWaterMark?: number }> = [];
     await new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(`${wsBaseUrl}/ws?matchId=demo&since=0`);
+      ws.on('open', () => {
+        ws.send(JSON.stringify({ type: 'auth', token: login.body.token }));
+      });
       ws.on('message', (data) => {
-        const parsed = JSON.parse(data.toString()) as { type: string; seq?: number };
+        const parsed = JSON.parse(data.toString()) as {
+          type: string;
+          seq?: number;
+          highWaterMark?: number;
+        };
         frames.push(parsed);
         if (parsed.type === 'subscription_ack') {
           setTimeout(() => {
             ws.close();
             resolve();
-          }, 200);
+          }, 300);
         }
       });
       ws.on('error', reject);
@@ -96,9 +127,15 @@ describe('Crcibuzz API & Native WS Integration', () => {
     const ack = frames.find((f) => f.type === 'subscription_ack');
     expect(ack).toBeDefined();
 
+    const authSuccess = frames.find((f) => f.type === 'auth_success');
+    expect(authSuccess).toBeDefined();
+
     const ballSeqs = frames
       .filter((f) => f.type === 'ball')
       .map((f) => f.seq as number);
+    if ((ack?.highWaterMark ?? 0) > 0) {
+      expect(ballSeqs.length).toBeGreaterThan(0);
+    }
     for (let i = 1; i < ballSeqs.length; i += 1) {
       expect(ballSeqs[i]).toBeGreaterThan(ballSeqs[i - 1]);
     }
