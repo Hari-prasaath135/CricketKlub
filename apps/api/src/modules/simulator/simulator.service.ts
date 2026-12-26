@@ -1,4 +1,5 @@
 import {
+  Inject,
   Injectable,
   Logger,
   OnModuleDestroy,
@@ -19,8 +20,8 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
   private ticking = false;
 
   constructor(
-    private readonly prisma: PrismaService,
-    private readonly matchWrite: MatchWriteService,
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(MatchWriteService) private readonly matchWrite: MatchWriteService,
   ) {}
 
   async onModuleInit(): Promise<void> {

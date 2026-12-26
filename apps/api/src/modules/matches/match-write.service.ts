@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { BallEventDto, PredictionBucket } from '@crcibuzz/contracts';
 import {
   applyDelivery,
@@ -31,8 +31,8 @@ export class MatchWriteService {
   private readonly logger = new Logger(MatchWriteService.name);
 
   constructor(
-    private readonly prisma: PrismaService,
-    private readonly outbox: OutboxPublisher,
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(OutboxPublisher) private readonly outbox: OutboxPublisher,
   ) {}
 
   async ensureDemoMatchInitialized(): Promise<void> {

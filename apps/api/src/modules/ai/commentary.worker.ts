@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { BallEventDto } from '@crcibuzz/contracts';
 import type { Prisma } from '@prisma/client';
 import { OutboxPublisher } from '../events/outbox.publisher.js';
@@ -12,9 +12,9 @@ export class CommentaryWorker implements OnModuleInit, OnModuleDestroy {
   private processing = false;
 
   constructor(
-    private readonly prisma: PrismaService,
-    private readonly ai: AiService,
-    private readonly outbox: OutboxPublisher,
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(AiService) private readonly ai: AiService,
+    @Inject(OutboxPublisher) private readonly outbox: OutboxPublisher,
   ) {}
 
   onModuleInit(): void {

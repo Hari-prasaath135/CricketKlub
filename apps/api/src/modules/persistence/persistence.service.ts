@@ -1,6 +1,6 @@
 import { Global, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
-import Redis from 'ioredis';
+import { Redis } from 'ioredis';
 import { getEnv } from '../config/env.js';
 
 @Global()

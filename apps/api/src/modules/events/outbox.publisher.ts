@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { EventEmitter } from 'node:events';
 import { PrismaService, RedisService } from '../persistence/persistence.service.js';
 
@@ -15,8 +15,8 @@ export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
   private pendingDrainRequested = false;
 
   constructor(
-    private readonly prisma: PrismaService,
-    private readonly redis: RedisService,
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(RedisService) private readonly redis: RedisService,
   ) {
     this.localBus.setMaxListeners(1000);
   }

@@ -1,10 +1,10 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import { Controller, Get, Inject, Param, Query } from '@nestjs/common';
 import type { MatchSummary, PaginatedBallsResponse } from '@crcibuzz/contracts';
 import { MatchesService } from './matches.service.js';
 
 @Controller('matches')
 export class MatchesController {
-  constructor(private readonly matchesService: MatchesService) {}
+  constructor(@Inject(MatchesService) private readonly matchesService: MatchesService) {}
 
   @Get()
   async listMatches(): Promise<MatchSummary[]> {

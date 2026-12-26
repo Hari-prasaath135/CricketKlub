@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import {
   WsClientFrameSchema,
   type BallEventDto,
@@ -37,10 +37,10 @@ export class WsGateway implements OnModuleDestroy {
   private reconcileTimer: NodeJS.Timeout | null = null;
 
   constructor(
-    private readonly prisma: PrismaService,
-    private readonly redis: RedisService,
-    private readonly outbox: OutboxPublisher,
-    private readonly authService: AuthService,
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(RedisService) private readonly redis: RedisService,
+    @Inject(OutboxPublisher) private readonly outbox: OutboxPublisher,
+    @Inject(AuthService) private readonly authService: AuthService,
   ) {
     this.redis.subscriber.on('message', (channel, message) => {
       this.handleIncomingBroadcast(channel, message);

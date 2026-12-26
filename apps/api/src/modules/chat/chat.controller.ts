@@ -5,6 +5,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Inject,
   Param,
   Post,
   UseGuards,
@@ -20,7 +21,7 @@ import { ChatService } from './chat.service.js';
 
 @Controller('matches')
 export class ChatController {
-  constructor(private readonly chatService: ChatService) {}
+  constructor(@Inject(ChatService) private readonly chatService: ChatService) {}
 
   @Get(':id/chat')
   @UseGuards(JwtAuthGuard)

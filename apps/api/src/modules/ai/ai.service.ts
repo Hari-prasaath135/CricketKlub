@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { AskResponse, BallEventDto } from '@crcibuzz/contracts';
 import { calculateRunRate, formatOvers } from '@crcibuzz/cricket-domain';
 import { getEnv } from '../config/env.js';
@@ -17,7 +17,7 @@ export class AiService {
   private readonly logger = new Logger(AiService.name);
   private provider: LlmProvider;
 
-  constructor(private readonly prisma: PrismaService) {
+  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {
     const env = getEnv();
     if (
       (env.AI_PROVIDER === 'gemini' ||

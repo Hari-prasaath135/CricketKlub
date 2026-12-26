@@ -4,6 +4,7 @@ import {
   Controller,
   HttpCode,
   HttpStatus,
+  Inject,
   Param,
   Post,
   UseGuards,
@@ -14,7 +15,7 @@ import { SimulatorService } from './simulator.service.js';
 
 @Controller('matches')
 export class SimulatorController {
-  constructor(private readonly simulator: SimulatorService) {}
+  constructor(@Inject(SimulatorService) private readonly simulator: SimulatorService) {}
 
   @Post(':id/simulate')
   @UseGuards(JwtAuthGuard, RolesGuard)

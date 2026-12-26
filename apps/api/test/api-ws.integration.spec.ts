@@ -1,4 +1,6 @@
-import { Test } from '@nestjs/testing';
+import 'dotenv/config';
+import 'reflect-metadata';
+import { NestFactory } from '@nestjs/core';
 import type { INestApplication } from '@nestjs/common';
 import type { Server as HttpServer } from 'node:http';
 import request from 'supertest';
@@ -13,13 +15,8 @@ describe('Crcibuzz API & Native WS Integration', () => {
 
   beforeAll(async () => {
     process.env.SIMULATOR_ENABLED = 'false';
-    const moduleRef = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-
-    app = moduleRef.createNestApplication();
+    app = await NestFactory.create(AppModule, { logger: ['error', 'warn'] });
     app.setGlobalPrefix('api');
-    await app.init();
     await app.listen(0);
 
     const server = app.getHttpServer() as HttpServer;

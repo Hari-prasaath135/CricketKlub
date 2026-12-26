@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type {
   BallEventDto,
   MatchSummary,
@@ -10,7 +10,7 @@ import { PrismaService } from '../persistence/persistence.service.js';
 
 @Injectable()
 export class MatchesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
 
   async getMatches(): Promise<MatchSummary[]> {
     const env = getEnv();

@@ -5,6 +5,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Inject,
   Param,
   Post,
   UseGuards,
@@ -20,7 +21,7 @@ import { EngagementService } from './engagement.service.js';
 
 @Controller('matches')
 export class EngagementController {
-  constructor(private readonly engagement: EngagementService) {}
+  constructor(@Inject(EngagementService) private readonly engagement: EngagementService) {}
 
   @Post(':id/predictions')
   @UseGuards(JwtAuthGuard)

@@ -4,6 +4,7 @@ import {
   Controller,
   HttpCode,
   HttpStatus,
+  Inject,
   Param,
   Post,
   UseGuards,
@@ -14,7 +15,7 @@ import { AiService } from './ai.service.js';
 
 @Controller('matches')
 export class AskController {
-  constructor(private readonly ai: AiService) {}
+  constructor(@Inject(AiService) private readonly ai: AiService) {}
 
   @Post(':id/ask')
   @UseGuards(JwtAuthGuard)

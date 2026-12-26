@@ -1,6 +1,7 @@
 import {
   HttpException,
   HttpStatus,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -15,9 +16,9 @@ export class ChatService {
   private readonly rateBuckets = new Map<string, number[]>();
 
   constructor(
-    private readonly prisma: PrismaService,
-    private readonly ai: AiService,
-    private readonly outbox: OutboxPublisher,
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(AiService) private readonly ai: AiService,
+    @Inject(OutboxPublisher) private readonly outbox: OutboxPublisher,
   ) {}
 
   private enforceRateLimit(userId: string): void {

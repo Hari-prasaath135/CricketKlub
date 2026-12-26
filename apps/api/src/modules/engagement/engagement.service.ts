@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -37,7 +38,7 @@ function fromPrismaBucket(bucket: PrismaBucket): PredictionBucket {
 
 @Injectable()
 export class EngagementService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
 
   async createPrediction(params: {
     userId: string;
