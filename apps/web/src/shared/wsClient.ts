@@ -1,4 +1,5 @@
 import { WsServerFrameSchema, type WsServerFrame } from '@crcibuzz/contracts';
+import { getWsOrigin } from './backend';
 
 export type ConnectionState = 'CONNECTING' | 'LIVE' | 'RECONNECTING' | 'DISCONNECTED';
 
@@ -59,8 +60,7 @@ export class MatchWsClient {
 
   private openSocket(): void {
     const since = this.callbacks.getLastAppliedSeq();
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${protocol}//${window.location.host}/ws?matchId=${encodeURIComponent(this.matchId)}&since=${since}`;
+    const url = `${getWsOrigin()}/ws?matchId=${encodeURIComponent(this.matchId)}&since=${since}`;
 
     this.callbacks.onStateChange(
       this.reconnectAttempt > 0 ? 'RECONNECTING' : 'CONNECTING',

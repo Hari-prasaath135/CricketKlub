@@ -391,7 +391,7 @@ export function App() {
       } catch {
         if (!active) return;
         setConnState('DISCONNECTED');
-        setLiveError('Unable to reach the live score server on port 3001. Retrying...');
+        setLiveError('Unable to reach the live score server. Retrying...');
         retryTimer = window.setTimeout(() => void connectLive(), 3000);
       }
     };

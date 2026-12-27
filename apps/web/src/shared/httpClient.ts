@@ -12,6 +12,7 @@ import type {
   SpeakResponse,
   TranscribeResponse,
 } from '@crcibuzz/contracts';
+import { buildApiUrl } from './backend';
 
 const TOKEN_KEY = 'crcibuzz_token';
 const REFRESH_KEY = 'crcibuzz_refresh';
@@ -67,7 +68,7 @@ export function setOnSessionCleared(cb: (() => void) | null): void {
 
 async function refreshSessionOnce(refreshToken: string): Promise<AuthResponse | null> {
   if (!refreshInFlight) {
-    refreshInFlight = fetch('/api/auth/refresh', {
+    refreshInFlight = fetch(buildApiUrl('/api/auth/refresh'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refreshToken }),
@@ -104,7 +105,7 @@ async function request<T>(
     headers.set('Authorization', `Bearer ${session.token}`);
   }
 
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(buildApiUrl(path), { ...options, headers });
 
   if (res.status === 401 && retryOnAuth && session?.refreshToken) {
     const nextSession = await refreshSessionOnce(session.refreshToken);
@@ -145,7 +146,7 @@ export const httpClient = {
   logout: async () => {
     const session = loadStoredSession();
     if (session?.refreshToken) {
-      await fetch('/api/auth/logout', {
+      await fetch(buildApiUrl('/api/auth/logout'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken: session.refreshToken }),
