@@ -1,5 +1,9 @@
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import type { BallEventDto, PredictionBucket } from '@crcibuzz/contracts';
+import {
+  getFixtureForCycle,
+  type BallEventDto,
+  type PredictionBucket,
+} from '@crcibuzz/contracts';
 import {
   applyDelivery,
   calculateRunRate,
@@ -11,7 +15,6 @@ import {
 } from '@crcibuzz/cricket-domain';
 import type { Prisma, PredictionBucket as PrismaBucket } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import { getEnv } from '../config/env.js';
 import { OutboxPublisher } from '../events/outbox.publisher.js';
 import { PrismaService } from '../persistence/persistence.service.js';
 
@@ -35,63 +38,74 @@ export class MatchWriteService {
     @Inject(OutboxPublisher) private readonly outbox: OutboxPublisher,
   ) {}
 
-  async ensureDemoMatchInitialized(): Promise<void> {
-    const env = getEnv();
-    const existing = await this.prisma.match.findUnique({ where: { id: 'demo' } });
-    if (existing && existing.currentCycleId) {
-      return;
+  async ensureLiveMatchInitialized(): Promise<string> {
+    const existingLive = await this.prisma.match.findFirst({
+      where: { status: 'LIVE' },
+      orderBy: { updatedAt: 'desc' },
+      select: { id: true, currentCycleId: true },
+    });
+    if (existingLive && existingLive.currentCycleId) {
+      return existingLive.id;
     }
 
-    await this.prisma.$transaction(async (tx) => {
-      const locked = await tx.$queryRaw<Array<{ id: string; current_cycle_id: string | null }>>`
-        SELECT id, current_cycle_id FROM matches WHERE id = 'demo' FOR UPDATE
+    const createdId = await this.prisma.$transaction(async (tx) => {
+      const liveRows = await tx.$queryRaw<Array<{ id: string; current_cycle_id: string | null }>>`
+        SELECT id, current_cycle_id FROM matches WHERE status = 'LIVE' ORDER BY updated_at DESC LIMIT 1 FOR UPDATE
       `;
-      if (locked.length > 0 && locked[0].current_cycle_id) {
-        return;
+      if (liveRows.length > 0 && liveRows[0].current_cycle_id) {
+        return liveRows[0].id;
       }
 
+      const lastCycle = await tx.matchCycle.findFirst({
+        orderBy: { startedAt: 'desc' },
+        select: { cycleNumber: true, teamA: true, teamB: true },
+      });
+      const nextCycleNumber = (lastCycle?.cycleNumber ?? 0) + 1;
+      let fixture = getFixtureForCycle(nextCycleNumber);
+      if (
+        lastCycle &&
+        fixture.teamA === lastCycle.teamA &&
+        fixture.teamB === lastCycle.teamB
+      ) {
+        fixture = getFixtureForCycle(nextCycleNumber + 1);
+      }
+
+      const matchId = randomUUID();
       const cycleId = randomUUID();
-      const overs = env.SIMULATOR_DEFAULT_OVERS;
-      const initial = createInitialMatchState({ oversPerInnings: overs });
+      const overs = fixture.oversPerInnings;
+      const initial = createInitialMatchState({
+        oversPerInnings: overs,
+        teamA: fixture.teamA,
+        teamB: fixture.teamB,
+      });
 
-      if (locked.length === 0) {
-        await tx.match.create({
-          data: {
-            id: 'demo',
-            currentCycleId: cycleId,
-            latestSeq: 0,
-            status: 'LIVE',
-            oversPerInnings: overs,
-            nextOversPerInnings: overs,
-            currentInnings: 1,
-            runs: 0,
-            wickets: 0,
-            legalBalls: 0,
-            extras: 0,
-            targetRuns: null,
-            teamA: initial.teamA,
-            teamB: initial.teamB,
-            battingTeam: initial.battingTeam,
-            bowlingTeam: initial.bowlingTeam,
-            strikerOnStrike: true,
-          },
-        });
-      } else {
-        await tx.match.update({
-          where: { id: 'demo' },
-          data: {
-            currentCycleId: cycleId,
-            status: 'LIVE',
-            oversPerInnings: overs,
-          },
-        });
-      }
+      await tx.match.create({
+        data: {
+          id: matchId,
+          currentCycleId: cycleId,
+          latestSeq: 0,
+          status: 'LIVE',
+          oversPerInnings: overs,
+          nextOversPerInnings: overs,
+          currentInnings: 1,
+          runs: 0,
+          wickets: 0,
+          legalBalls: 0,
+          extras: 0,
+          targetRuns: null,
+          teamA: initial.teamA,
+          teamB: initial.teamB,
+          battingTeam: initial.battingTeam,
+          bowlingTeam: initial.bowlingTeam,
+          strikerOnStrike: true,
+        },
+      });
 
       await tx.matchCycle.create({
         data: {
           id: cycleId,
-          matchId: 'demo',
-          cycleNumber: 1,
+          matchId,
+          cycleNumber: nextCycleNumber,
           oversPerInnings: overs,
           teamA: initial.teamA,
           teamB: initial.teamB,
@@ -108,9 +122,12 @@ export class MatchWriteService {
           status: 'LIVE',
         },
       });
+
+      return matchId;
     });
 
-    this.logger.log('Initialized demo match cycle #1');
+    this.logger.log(`Initialized live match ${createdId}`);
+    return createdId;
   }
 
   async configureNextOvers(matchId: string, oversPerInnings: number): Promise<void> {
@@ -128,48 +145,70 @@ export class MatchWriteService {
     });
   }
 
-  async startNextCycle(matchId: string): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
-      const matchRows = await tx.$queryRaw<
-        Array<{
-          id: string;
-          current_cycle_id: string | null;
-          next_overs_per_innings: number;
-          team_a: string;
-          team_b: string;
-          status: string;
-        }>
-      >`
-        SELECT id, current_cycle_id, next_overs_per_innings, team_a, team_b, status
-        FROM matches
-        WHERE id = ${matchId}
-        FOR UPDATE
+  async startNextCycle(previousMatchId: string): Promise<string> {
+    const nextMatchId = await this.prisma.$transaction(async (tx) => {
+      const existingLive = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM matches WHERE status = 'LIVE' ORDER BY updated_at DESC LIMIT 1 FOR UPDATE
       `;
-      if (matchRows.length === 0) {
-        throw new NotFoundException(`Match ${matchId} not found`);
-      }
-      const match = matchRows[0];
-      if (match.status === 'LIVE') {
-        return; // Idempotent: already live
+      if (existingLive.length > 0) {
+        return existingLive[0].id;
       }
 
+      const prevMatch = await tx.match.findUnique({
+        where: { id: previousMatchId },
+        select: { id: true, teamA: true, teamB: true },
+      });
+
       const lastCycle = await tx.matchCycle.findFirst({
-        where: { matchId },
-        orderBy: { cycleNumber: 'desc' },
+        orderBy: { startedAt: 'desc' },
+        select: { cycleNumber: true },
       });
       const nextCycleNumber = (lastCycle?.cycleNumber ?? 0) + 1;
-      const overs = match.next_overs_per_innings;
+      let nextFixture = getFixtureForCycle(nextCycleNumber);
+      if (
+        prevMatch &&
+        nextFixture.teamA === prevMatch.teamA &&
+        nextFixture.teamB === prevMatch.teamB
+      ) {
+        nextFixture = getFixtureForCycle(nextCycleNumber + 1);
+      }
+
+      const newMatchId = randomUUID();
       const newCycleId = randomUUID();
+      const overs = nextFixture.oversPerInnings;
       const initial = createInitialMatchState({
         oversPerInnings: overs,
-        teamA: match.team_a,
-        teamB: match.team_b,
+        teamA: nextFixture.teamA,
+        teamB: nextFixture.teamB,
+      });
+
+      await tx.match.create({
+        data: {
+          id: newMatchId,
+          currentCycleId: newCycleId,
+          latestSeq: 0,
+          status: 'LIVE',
+          oversPerInnings: overs,
+          nextOversPerInnings: overs,
+          currentInnings: 1,
+          runs: 0,
+          wickets: 0,
+          legalBalls: 0,
+          extras: 0,
+          targetRuns: null,
+          teamA: initial.teamA,
+          teamB: initial.teamB,
+          battingTeam: initial.battingTeam,
+          bowlingTeam: initial.bowlingTeam,
+          strikerOnStrike: true,
+          resultSummary: null,
+        },
       });
 
       await tx.matchCycle.create({
         data: {
           id: newCycleId,
-          matchId,
+          matchId: newMatchId,
           cycleNumber: nextCycleNumber,
           oversPerInnings: overs,
           teamA: initial.teamA,
@@ -188,35 +227,16 @@ export class MatchWriteService {
         },
       });
 
-      await tx.match.update({
-        where: { id: matchId },
-        data: {
-          currentCycleId: newCycleId,
-          status: 'LIVE',
-          oversPerInnings: overs,
-          currentInnings: 1,
-          runs: 0,
-          wickets: 0,
-          legalBalls: 0,
-          extras: 0,
-          targetRuns: null,
-          battingTeam: initial.battingTeam,
-          bowlingTeam: initial.bowlingTeam,
-          strikerOnStrike: true,
-          resultSummary: null,
-        },
-      });
-
       const nowIso = new Date().toISOString();
       await tx.outboxEvent.create({
         data: {
           eventType: 'cycle_started',
-          matchId,
+          matchId: previousMatchId,
           seq: null,
           dedupeKey: `cycle_started:${newCycleId}`,
           payload: {
             type: 'cycle_started',
-            matchId,
+            matchId: newMatchId,
             cycleId: newCycleId,
             cycleNumber: nextCycleNumber,
             oversPerInnings: overs,
@@ -226,9 +246,12 @@ export class MatchWriteService {
           },
         },
       });
+
+      return newMatchId;
     });
 
     this.outbox.triggerDrain();
+    return nextMatchId;
   }
 
   async recordDelivery(

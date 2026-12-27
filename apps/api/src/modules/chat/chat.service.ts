@@ -119,10 +119,7 @@ export class ChatService {
     return updated;
   }
 
-  async listApprovedMessages(
-    matchId: string,
-    viewerUserId: string,
-  ): Promise<ChatMessageDto[]> {
+  async listApprovedMessages(matchId: string): Promise<ChatMessageDto[]> {
     const match = await this.prisma.match.findUnique({
       where: { id: matchId },
       select: { id: true },
@@ -131,17 +128,10 @@ export class ChatService {
       throw new NotFoundException(`Match '${matchId}' not found`);
     }
 
-    const blocks = await this.prisma.userBlock.findMany({
-      where: { blockerId: viewerUserId },
-      select: { blockedUserId: true },
-    });
-    const blockedIds = blocks.map((b) => b.blockedUserId);
-
     const rows = await this.prisma.chatMessage.findMany({
       where: {
         matchId,
         moderationStatus: 'APPROVED',
-        userId: blockedIds.length > 0 ? { notIn: blockedIds } : undefined,
       },
       orderBy: { createdAt: 'desc' },
       take: 50,
@@ -159,45 +149,5 @@ export class ChatService {
       moderationStatus: r.moderationStatus,
       createdAt: r.createdAt.toISOString(),
     }));
-  }
-
-  async reportMessage(params: {
-    messageId: string;
-    reporterId: string;
-    reason: string;
-  }): Promise<{ ok: true }> {
-    const msg = await this.prisma.chatMessage.findUnique({
-      where: { id: params.messageId },
-      select: { id: true },
-    });
-    if (!msg) {
-      throw new NotFoundException('Message not found');
-    }
-    await this.prisma.chatReport.upsert({
-      where: {
-        messageId_reporterId: {
-          messageId: params.messageId,
-          reporterId: params.reporterId,
-        },
-      },
-      create: {
-        messageId: params.messageId,
-        reporterId: params.reporterId,
-        reason: params.reason,
-      },
-      update: { reason: params.reason },
-    });
-    return { ok: true };
-  }
-
-  async blockUser(blockerId: string, blockedUserId: string): Promise<{ ok: true }> {
-    await this.prisma.userBlock.upsert({
-      where: {
-        blockerId_blockedUserId: { blockerId, blockedUserId },
-      },
-      create: { blockerId, blockedUserId },
-      update: {},
-    });
-    return { ok: true };
   }
 }

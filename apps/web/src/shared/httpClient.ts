@@ -4,9 +4,11 @@ import type {
   ChatMessageDto,
   LeaderboardEntry,
   MatchSummary,
+  MeResponse,
   PaginatedBallsResponse,
   PredictionBucket,
   PredictionDto,
+  SignupResponse,
 } from '@crcibuzz/contracts';
 
 const TOKEN_KEY = 'crcibuzz_token';
@@ -54,6 +56,38 @@ async function parseErrorMessage(res: Response): Promise<string> {
   return `Request failed (${res.status})`;
 }
 
+let refreshInFlight: Promise<AuthResponse | null> | null = null;
+let onSessionClearedCallback: (() => void) | null = null;
+
+export function setOnSessionCleared(cb: (() => void) | null): void {
+  onSessionClearedCallback = cb;
+}
+
+async function refreshSessionOnce(refreshToken: string): Promise<AuthResponse | null> {
+  if (!refreshInFlight) {
+    refreshInFlight = fetch('/api/auth/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken }),
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          saveStoredSession(null);
+          onSessionClearedCallback?.();
+          return null;
+        }
+        const nextSession = (await res.json()) as AuthResponse;
+        saveStoredSession(nextSession);
+        return nextSession;
+      })
+      .catch(() => null)
+      .finally(() => {
+        refreshInFlight = null;
+      });
+  }
+  return refreshInFlight;
+}
+
 async function request<T>(
   path: string,
   options: RequestInit = {},
@@ -71,17 +105,13 @@ async function request<T>(
   const res = await fetch(path, { ...options, headers });
 
   if (res.status === 401 && retryOnAuth && session?.refreshToken) {
-    const refreshed = await fetch('/api/auth/refresh', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken: session.refreshToken }),
-    });
-    if (refreshed.ok) {
-      const nextSession = (await refreshed.json()) as AuthResponse;
-      saveStoredSession(nextSession);
+    const nextSession = await refreshSessionOnce(session.refreshToken);
+    if (nextSession) {
       return request<T>(path, options, false);
     }
+  } else if (res.status === 401 && retryOnAuth && session) {
     saveStoredSession(null);
+    onSessionClearedCallback?.();
   }
 
   if (!res.ok) {
@@ -91,15 +121,12 @@ async function request<T>(
 }
 
 export const httpClient = {
-  signup: async (email: string, password: string, name: string) => {
-    const res = await request<AuthResponse>(
+  signup: async (email: string, password: string, name: string) =>
+    request<SignupResponse>(
       '/api/auth/signup',
       { method: 'POST', body: JSON.stringify({ email, password, name }) },
       false,
-    );
-    saveStoredSession(res);
-    return res;
-  },
+    ),
 
   login: async (email: string, password: string) => {
     const res = await request<AuthResponse>(
@@ -110,6 +137,8 @@ export const httpClient = {
     saveStoredSession(res);
     return res;
   },
+
+  me: () => request<MeResponse>('/api/auth/me'),
 
   logout: async () => {
     const session = loadStoredSession();
@@ -154,18 +183,6 @@ export const httpClient = {
       method: 'POST',
       body: JSON.stringify({ text }),
     }),
-
-  reportChat: (matchId: string, messageId: string, reason: string) =>
-    request<{ ok: true }>(
-      `/api/matches/${encodeURIComponent(matchId)}/chat/${encodeURIComponent(messageId)}/report`,
-      { method: 'POST', body: JSON.stringify({ reason }) },
-    ),
-
-  blockUser: (matchId: string, targetUserId: string) =>
-    request<{ ok: true }>(
-      `/api/matches/${encodeURIComponent(matchId)}/chat/block/${encodeURIComponent(targetUserId)}`,
-      { method: 'POST' },
-    ),
 
   askMatch: (matchId: string, question: string) =>
     request<AskResponse>(`/api/matches/${encodeURIComponent(matchId)}/ask`, {

@@ -150,4 +150,56 @@ describe('cricket-domain engine', () => {
     const sample = generateSimulatedDelivery({ next: () => 0.5 });
     expect(sample.batterRuns).toBeGreaterThanOrEqual(0);
   });
+
+  it('tracks player names, rotates strike/bowler, and replaces dismissed batter', () => {
+    let state = createInitialMatchState({ oversPerInnings: 2 });
+    const openingStriker = state.lineup!.batters[0].name;
+    const openingNonStriker = state.lineup!.batters[1].name;
+    const thirdBatter = state.lineup!.batters[2].name;
+    const openingBowler = state.lineup!.bowlers[0].name;
+    const secondBowler = state.lineup!.bowlers[1].name;
+
+    // 1 run rotates strike
+    const b1 = applyDelivery(state, {
+      batterRuns: 1,
+      extraRuns: 0,
+      extraType: 'NONE',
+      wicket: false,
+      dismissalType: 'NONE',
+    });
+    expect(b1.strikerName).toBe(openingStriker);
+    expect(b1.bowlerName).toBe(openingBowler);
+    expect(b1.nextState.lineup!.batters[b1.nextState.lineup!.strikerIndex].name).toBe(
+      openingNonStriker,
+    );
+    state = b1.nextState;
+
+    // Wicket dismisses current striker (openingNonStriker) and brings in thirdBatter
+    const b2 = applyDelivery(state, {
+      batterRuns: 0,
+      extraRuns: 0,
+      extraType: 'NONE',
+      wicket: true,
+      dismissalType: 'CAUGHT',
+    });
+    expect(b2.dismissedPlayerName).toBe(openingNonStriker);
+    expect(b2.nextState.lineup!.batters[b2.nextState.lineup!.strikerIndex].name).toBe(
+      thirdBatter,
+    );
+    expect(b2.nextState.lineup!.bowlers[0].wickets).toBe(1);
+    state = b2.nextState;
+
+    // Complete over 1 (4 more legal dot balls) -> rotates bowler to secondBowler
+    for (let i = 0; i < 4; i += 1) {
+      state = applyDelivery(state, {
+        batterRuns: 0,
+        extraRuns: 0,
+        extraType: 'NONE',
+        wicket: false,
+        dismissalType: 'NONE',
+      }).nextState;
+    }
+    expect(state.lineup!.bowlers[state.lineup!.bowlerSlotIndex].name).toBe(secondBowler);
+    expect(state.lineup!.bowlers[0].legalBalls).toBe(6);
+  });
 });

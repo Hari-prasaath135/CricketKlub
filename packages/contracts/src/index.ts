@@ -47,12 +47,24 @@ export const AuthUserSchema = z.object({
 });
 export type AuthUser = z.infer<typeof AuthUserSchema>;
 
+export const SignupResponseSchema = z.object({
+  message: z.string(),
+  user: AuthUserSchema,
+});
+export type SignupResponse = z.infer<typeof SignupResponseSchema>;
+
 export const AuthResponseSchema = z.object({
+  message: z.string().optional(),
   token: z.string(),
   refreshToken: z.string(),
   user: AuthUserSchema,
 });
 export type AuthResponse = z.infer<typeof AuthResponseSchema>;
+
+export const MeResponseSchema = z.object({
+  user: AuthUserSchema,
+});
+export type MeResponse = z.infer<typeof MeResponseSchema>;
 
 // --- Match & Balls ---
 
@@ -69,9 +81,38 @@ export const ScoreProjectionSchema = z.object({
 });
 export type ScoreProjection = z.infer<typeof ScoreProjectionSchema>;
 
+export const PlayerBatterStatSchema = z.object({
+  name: z.string(),
+  runs: z.number().int().min(0),
+  balls: z.number().int().min(0),
+  fours: z.number().int().min(0),
+  sixes: z.number().int().min(0),
+  out: z.boolean(),
+  dismissalText: z.string().nullable(),
+});
+export type PlayerBatterStat = z.infer<typeof PlayerBatterStatSchema>;
+
+export const PlayerBowlerStatSchema = z.object({
+  name: z.string(),
+  legalBalls: z.number().int().min(0),
+  overs: z.string(),
+  runsConceded: z.number().int().min(0),
+  wickets: z.number().int().min(0),
+});
+export type PlayerBowlerStat = z.infer<typeof PlayerBowlerStatSchema>;
+
+export const LineupSummarySchema = z.object({
+  striker: PlayerBatterStatSchema.nullable(),
+  nonStriker: PlayerBatterStatSchema.nullable(),
+  bowler: PlayerBowlerStatSchema.nullable(),
+  batters: z.array(PlayerBatterStatSchema),
+  bowlers: z.array(PlayerBowlerStatSchema),
+});
+export type LineupSummary = z.infer<typeof LineupSummarySchema>;
+
 export const MatchSummarySchema = z.object({
   id: z.string(),
-  isDemo: z.literal(true),
+  isDemo: z.boolean().optional(),
   currentCycleId: z.string(),
   cycleNumber: z.number().int().positive(),
   status: MatchStatusSchema,
@@ -84,11 +125,46 @@ export const MatchSummarySchema = z.object({
   nextOversPerInnings: z.number().int().min(1).max(20),
   latestSeq: z.number().int().min(0),
   score: ScoreProjectionSchema,
+  lineup: LineupSummarySchema.optional(),
   simulatorHealthy: z.boolean(),
   lastDeliveryAt: z.string().nullable(),
   updatedAt: z.string(),
 });
 export type MatchSummary = z.infer<typeof MatchSummarySchema>;
+
+export const UpcomingMatchFixtureSchema = z.object({
+  id: z.string(),
+  isDemo: z.literal(true),
+  status: z.literal('UPCOMING'),
+  title: z.string(),
+  teamA: z.string(),
+  teamB: z.string(),
+  oversPerInnings: z.number().int().min(1).max(20),
+  scheduledStartAt: z.string(),
+  venue: z.string(),
+});
+export type UpcomingMatchFixture = z.infer<typeof UpcomingMatchFixtureSchema>;
+
+export const CompletedCycleSummarySchema = z.object({
+  id: z.string(),
+  matchId: z.string(),
+  cycleNumber: z.number().int().positive(),
+  teamA: z.string(),
+  teamB: z.string(),
+  oversPerInnings: z.number().int().min(1).max(20),
+  resultSummary: z.string().nullable(),
+  endedAt: z.string().nullable(),
+  innings: z.array(
+    z.object({
+      number: z.number().int(),
+      battingTeam: z.string(),
+      runs: z.number().int(),
+      wickets: z.number().int(),
+      over: z.string(),
+    }),
+  ),
+});
+export type CompletedCycleSummary = z.infer<typeof CompletedCycleSummarySchema>;
 
 export const BallDeliverySchema = z.object({
   batterRuns: z.number().int().min(0).max(6),
@@ -111,6 +187,11 @@ export const BallEventDtoSchema = z.object({
   legalBalls: z.number().int().min(0),
   over: z.string(),
   delivery: BallDeliverySchema,
+  strikerName: z.string().optional(),
+  nonStrikerName: z.string().optional(),
+  bowlerName: z.string().optional(),
+  dismissedPlayerName: z.string().nullable().optional(),
+  commentary: z.string().nullable().optional(),
   score: z.object({
     runs: z.number().int().min(0),
     wickets: z.number().int().min(0).max(10),
@@ -147,6 +228,7 @@ export type CreatePredictionRequest = z.infer<typeof CreatePredictionRequestSche
 
 export const PredictionDtoSchema = z.object({
   id: z.string(),
+  matchId: z.string().optional(),
   cycleId: z.string(),
   innings: z.number().int(),
   over: z.number().int(),
@@ -159,6 +241,8 @@ export const PredictionDtoSchema = z.object({
 export type PredictionDto = z.infer<typeof PredictionDtoSchema>;
 
 export const LeaderboardEntrySchema = z.object({
+  id: z.string().optional(),
+  matchId: z.string().optional(),
   rank: z.number().int().positive(),
   userId: z.string(),
   name: z.string(),
@@ -186,20 +270,20 @@ export const ChatMessageDtoSchema = z.object({
 });
 export type ChatMessageDto = z.infer<typeof ChatMessageDtoSchema>;
 
-export const ReportChatRequestSchema = z.object({
-  reason: z.string().trim().min(1).max(250),
-});
-export type ReportChatRequest = z.infer<typeof ReportChatRequestSchema>;
-
 export const AskRequestSchema = z.object({
   question: z.string().trim().min(1).max(400),
 });
 export type AskRequest = z.infer<typeof AskRequestSchema>;
 
 export const AskResponseSchema = z.object({
+  id: z.string().optional(),
+  matchId: z.string().optional(),
+  cycleId: z.string().nullable().optional(),
+  question: z.string().optional(),
   answer: z.string(),
   grounded: z.boolean(),
   source: z.enum(['deterministic', 'llm', 'fallback']),
+  createdAt: z.string().optional(),
 });
 export type AskResponse = z.infer<typeof AskResponseSchema>;
 
@@ -304,6 +388,27 @@ export const WsServerFrameSchema = z.discriminatedUnion('type', [
   WsErrorFrameSchema,
 ]);
 export type WsServerFrame = z.infer<typeof WsServerFrameSchema>;
+
+export interface RotatingFixture {
+  teamA: string;
+  teamB: string;
+  oversPerInnings: number;
+  venue: string;
+}
+
+export const FIXTURE_ROTATION: readonly RotatingFixture[] = [
+  { teamA: 'Mumbai Meteors', teamB: 'Bengaluru Bolts', oversPerInnings: 4, venue: 'Marina Arena' },
+  { teamA: 'Chennai Comets', teamB: 'Delhi Dynamos', oversPerInnings: 3, venue: 'Coastal Oval' },
+  { teamA: 'Kolkata Kings', teamB: 'Hyderabad Hawks', oversPerInnings: 5, venue: 'Deccan Ground' },
+  { teamA: 'Punjab Panthers', teamB: 'Jaipur Jaguars', oversPerInnings: 3, venue: 'Northern Park' },
+  { teamA: 'Gujarat Giants', teamB: 'Lucknow Lions', oversPerInnings: 4, venue: 'Pavilion Stadium' },
+  { teamA: 'Pune Pioneers', teamB: 'Kochi Knights', oversPerInnings: 3, venue: 'Western Dome' },
+];
+
+export function getFixtureForCycle(cycleNumber: number): RotatingFixture {
+  const safeIndex = Math.max(0, cycleNumber - 1) % FIXTURE_ROTATION.length;
+  return FIXTURE_ROTATION[safeIndex];
+}
 
 export const WsClientFrameSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('auth'), token: z.string().min(1) }),

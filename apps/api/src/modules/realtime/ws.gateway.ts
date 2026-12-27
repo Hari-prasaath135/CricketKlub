@@ -136,6 +136,10 @@ export class WsGateway implements OnModuleDestroy {
       this.handleIncomingBroadcast(channel, raw);
     });
 
+    if (!this.redis.isHealthy()) {
+      return;
+    }
+
     try {
       await this.redis.subscriber.subscribe(channel);
     } catch (err) {
@@ -146,6 +150,16 @@ export class WsGateway implements OnModuleDestroy {
   }
 
   private async handleConnection(ws: WebSocket, reqUrl: URL): Promise<void> {
+    // Buffer frames sent immediately on 'open' (e.g. post-connect auth)
+    // before async match lookup attaches the session message handler.
+    const earlyMessages: string[] = [];
+    const onEarlyMessage = (raw: unknown) => {
+      if (earlyMessages.length < 10) {
+        earlyMessages.push(String(raw));
+      }
+    };
+    ws.on('message', onEarlyMessage);
+
     const matchId = reqUrl.searchParams.get('matchId')?.trim() ?? '';
     const sinceParam = reqUrl.searchParams.get('since');
     const since = sinceParam === null ? 0 : Number(sinceParam);
@@ -203,12 +217,17 @@ export class WsGateway implements OnModuleDestroy {
     ws.on('pong', () => {
       session.isAlive = true;
     });
+    ws.off('message', onEarlyMessage);
     ws.on('message', (raw) => {
       this.handleClientMessage(session, raw.toString());
     });
     ws.on('close', () => {
       matchSet?.delete(session);
     });
+
+    for (const msg of earlyMessages) {
+      this.handleClientMessage(session, msg);
+    }
 
     await this.ensureChannelSubscription(matchId);
 

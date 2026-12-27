@@ -49,7 +49,7 @@ export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
     }
     this.draining = true;
     try {
-      let processed = 0;
+      let processed: number;
       do {
         processed = await this.drainBatch();
       } while (processed === 25);
