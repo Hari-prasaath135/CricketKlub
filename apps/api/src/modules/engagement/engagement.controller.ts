@@ -8,6 +8,7 @@ import {
   Inject,
   Param,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -44,9 +45,21 @@ export class EngagementController {
     });
   }
 
+  @Get(':id/predictions/me')
+  @UseGuards(JwtAuthGuard)
+  async getMyPredictions(
+    @Param('id') matchId: string,
+    @CurrentUser() user: AuthenticatedPrincipal,
+  ): Promise<PredictionDto[]> {
+    return this.engagement.getMyPredictions(user.userId, matchId);
+  }
+
   @Get(':id/leaderboard')
   @UseGuards(JwtAuthGuard)
-  async getLeaderboard(@Param('id') matchId: string): Promise<LeaderboardEntry[]> {
-    return this.engagement.getLeaderboard(matchId);
+  async getLeaderboard(
+    @Param('id') matchId: string,
+    @Query('scope') scope?: string,
+  ): Promise<LeaderboardEntry[]> {
+    return this.engagement.getLeaderboard(matchId, scope === 'match' ? 'match' : 'all');
   }
 }

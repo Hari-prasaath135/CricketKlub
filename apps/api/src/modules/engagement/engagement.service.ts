@@ -106,7 +106,40 @@ export class EngagementService {
     };
   }
 
-  async getLeaderboard(matchId: string): Promise<LeaderboardEntry[]> {
+  async getMyPredictions(userId: string, matchId: string): Promise<PredictionDto[]> {
+    const match = await this.prisma.match.findUnique({
+      where: { id: matchId },
+      select: { id: true, currentCycleId: true },
+    });
+    if (!match) {
+      throw new NotFoundException(`Match '${matchId}' not found`);
+    }
+
+    const rows = await this.prisma.quizPrediction.findMany({
+      where: match.currentCycleId
+        ? { userId, cycleId: match.currentCycleId }
+        : { userId, cycle: { matchId } },
+      orderBy: [{ innings: 'desc' }, { over: 'desc' }, { createdAt: 'desc' }],
+      take: 25,
+    });
+
+    return rows.map((row) => ({
+      id: row.id,
+      cycleId: row.cycleId,
+      innings: row.innings,
+      over: row.over,
+      bucket: fromPrismaBucket(row.bucket),
+      actualRuns: row.actualRuns,
+      isCorrect: row.isCorrect,
+      points: row.points,
+      createdAt: row.createdAt.toISOString(),
+    }));
+  }
+
+  async getLeaderboard(
+    matchId: string,
+    scope: 'match' | 'all' = 'all',
+  ): Promise<LeaderboardEntry[]> {
     const match = await this.prisma.match.findUnique({
       where: { id: matchId },
       select: { id: true },
@@ -115,29 +148,52 @@ export class EngagementService {
       throw new NotFoundException(`Match '${matchId}' not found`);
     }
 
-    const rows = await this.prisma.$queryRaw<
-      Array<{
-        user_id: string;
-        name: string;
-        correct_predictions: bigint;
-        total_predictions: bigint;
-        points: bigint;
-      }>
-    >`
-      SELECT
-        u.id AS user_id,
-        u.name AS name,
-        COUNT(*) FILTER (WHERE qp.is_correct = TRUE) AS correct_predictions,
-        COUNT(*) AS total_predictions,
-        COALESCE(SUM(qp.points), 0) AS points
-      FROM quiz_predictions qp
-      JOIN match_cycles mc ON mc.id = qp.cycle_id
-      JOIN users u ON u.id = qp.user_id
-      WHERE mc.match_id = ${matchId}
-      GROUP BY u.id, u.name
-      ORDER BY points DESC, correct_predictions DESC, total_predictions ASC, u.name ASC
-      LIMIT 50
-    `;
+    const rows =
+      scope === 'match'
+        ? await this.prisma.$queryRaw<
+            Array<{
+              user_id: string;
+              name: string;
+              correct_predictions: bigint;
+              total_predictions: bigint;
+              points: bigint;
+            }>
+          >`
+            SELECT
+              u.id AS user_id,
+              u.name AS name,
+              COUNT(*) FILTER (WHERE qp.is_correct = TRUE) AS correct_predictions,
+              COUNT(*) AS total_predictions,
+              COALESCE(SUM(qp.points), 0) AS points
+            FROM quiz_predictions qp
+            JOIN match_cycles mc ON mc.id = qp.cycle_id
+            JOIN users u ON u.id = qp.user_id
+            WHERE mc.match_id = ${matchId}
+            GROUP BY u.id, u.name
+            ORDER BY points DESC, correct_predictions DESC, total_predictions ASC, u.name ASC
+            LIMIT 50
+          `
+        : await this.prisma.$queryRaw<
+            Array<{
+              user_id: string;
+              name: string;
+              correct_predictions: bigint;
+              total_predictions: bigint;
+              points: bigint;
+            }>
+          >`
+            SELECT
+              u.id AS user_id,
+              u.name AS name,
+              COUNT(*) FILTER (WHERE qp.is_correct = TRUE) AS correct_predictions,
+              COUNT(*) AS total_predictions,
+              COALESCE(SUM(qp.points), 0) AS points
+            FROM quiz_predictions qp
+            JOIN users u ON u.id = qp.user_id
+            GROUP BY u.id, u.name
+            ORDER BY points DESC, correct_predictions DESC, total_predictions ASC, u.name ASC
+            LIMIT 50
+          `;
 
     return rows.map((row, index) => ({
       rank: index + 1,

@@ -134,6 +134,7 @@ describe('AiService & VoiceService unit tests', () => {
     });
     mock.matchCycle.findFirst.mockResolvedValueOnce({ cycleNumber: 1 });
     mock.match.findMany.mockResolvedValueOnce([]);
+    mock.ballEvent.findMany.mockResolvedValueOnce([]);
     mock.askQuestion.create.mockImplementationOnce(async (args) => {
       const { data } = args as { data: Record<string, unknown> };
       return {
@@ -184,6 +185,7 @@ describe('AiService & VoiceService unit tests', () => {
     mock.match.findUnique.mockResolvedValue(baseMatch);
     mock.matchCycle.findFirst.mockResolvedValue({ cycleNumber: 2 });
     mock.match.findMany.mockResolvedValue([]);
+    mock.ballEvent.findMany.mockResolvedValue([]);
     mock.askQuestion.create.mockImplementation(async (args) => {
       const { data } = args as { data: Record<string, unknown> };
       return {
@@ -217,6 +219,58 @@ describe('AiService & VoiceService unit tests', () => {
     const score = await service.askMatch('match-uuid-3', 'What is the score?', 'u1');
     expect(score.answer).toBe('Lucknow Lions: 12/0 in 0.5 ov (RR 14.40). Target 31 (19 needed).');
     expect(score.answer).not.toContain('temporarily unavailable');
+
+    const liveStriker = await service.askMatch('match-uuid-3', 'Who is the current striker?', 'u1');
+    expect(liveStriker.answer).toContain('is on strike');
+    expect(liveStriker.answer).toContain('Lucknow Lions');
+  });
+
+  it('does not confuse another team question with the live match', async () => {
+    const { prisma, mock } = createMockPrisma();
+    const service = new AiService(prisma);
+
+    mock.match.findUnique.mockResolvedValue({
+      id: 'match-uuid-5',
+      currentCycleId: 'cycle-uuid-5',
+      teamA: 'Pune Pioneers',
+      teamB: 'Kochi Knights',
+      battingTeam: 'Pune Pioneers',
+      bowlingTeam: 'Kochi Knights',
+      runs: 24,
+      wickets: 0,
+      legalBalls: 10,
+      extras: 1,
+      targetRuns: null,
+      currentInnings: 1,
+      oversPerInnings: 3,
+      status: 'LIVE',
+      resultSummary: null,
+    });
+    mock.matchCycle.findFirst.mockResolvedValue({ cycleNumber: 1 });
+    mock.match.findMany.mockResolvedValue([]);
+    mock.askQuestion.create.mockImplementation(async (args) => {
+      const { data } = args as { data: Record<string, unknown> };
+      return {
+        id: 'ask-uuid-5',
+        matchId: data.matchId,
+        cycleId: data.cycleId,
+        userId: data.userId,
+        question: data.question,
+        answer: data.answer,
+        grounded: data.grounded,
+        source: data.source,
+        createdAt: new Date('2026-12-27T12:00:00.000Z'),
+      };
+    });
+
+    const res = await service.askMatch(
+      'match-uuid-5',
+      'Who is the striker in the Punjab match?',
+      'u1',
+    );
+    expect(res.source).toBe('deterministic');
+    expect(res.answer).toContain('Punjab Panthers');
+    expect(res.answer).not.toContain('Pune Pioneers');
   });
 
   it('keeps LLM fallback concise and clean without noisy parenthetical dump', async () => {

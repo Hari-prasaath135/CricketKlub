@@ -172,9 +172,14 @@ export const httpClient = {
       body: JSON.stringify({ innings, over, bucket }),
     }),
 
-  getLeaderboard: (matchId: string) =>
+  getMyPredictions: (matchId: string) =>
+    request<PredictionDto[]>(
+      `/api/matches/${encodeURIComponent(matchId)}/predictions/me`,
+    ),
+
+  getLeaderboard: (matchId: string, scope: 'all' | 'match' = 'all') =>
     request<LeaderboardEntry[]>(
-      `/api/matches/${encodeURIComponent(matchId)}/leaderboard`,
+      `/api/matches/${encodeURIComponent(matchId)}/leaderboard?scope=${scope}`,
     ),
 
   getChat: (matchId: string) =>

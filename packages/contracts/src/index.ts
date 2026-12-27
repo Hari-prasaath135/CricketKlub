@@ -438,3 +438,5 @@ export const WsClientFrameSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ping') }),
 ]);
 export type WsClientFrame = z.infer<typeof WsClientFrameSchema>;
+
+export * from './projection.js';

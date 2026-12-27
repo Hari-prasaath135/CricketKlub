@@ -62,6 +62,7 @@ export function AskPanel({
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const speakSeqRef = useRef(0);
   const chunksRef = useRef<BlobPart[]>([]);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -100,24 +101,48 @@ export function AskPanel({
     };
   }, []);
 
+  const stopSpeaking = useCallback(() => {
+    speakSeqRef.current += 1;
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+      audioRef.current = null;
+    }
+    setSpeakingId(null);
+  }, []);
+
   const speakAnswer = useCallback(
     async (id: string, text: string) => {
+      if (speakingId === id) {
+        stopSpeaking();
+        return;
+      }
       setVoiceNote(null);
+      stopSpeaking();
+      const seq = speakSeqRef.current;
       setSpeakingId(id);
       try {
-        audioRef.current?.pause();
         const res = await httpClient.speakAskAnswer(matchId, text);
+        if (speakSeqRef.current !== seq) return;
         const audio = new Audio(`data:${res.mimeType};base64,${res.audioBase64}`);
         audioRef.current = audio;
-        audio.onended = () => setSpeakingId(null);
-        audio.onerror = () => setSpeakingId(null);
+        audio.onended = () => {
+          audioRef.current = null;
+          setSpeakingId(null);
+        };
+        audio.onerror = () => {
+          audioRef.current = null;
+          setSpeakingId(null);
+        };
         await audio.play();
       } catch (err) {
+        if (speakSeqRef.current !== seq) return;
+        audioRef.current = null;
         setSpeakingId(null);
         setVoiceNote((err as Error).message);
       }
     },
-    [matchId],
+    [matchId, speakingId, stopSpeaking],
   );
 
   async function submitQuestion(rawQuestion: string) {
@@ -252,9 +277,38 @@ export function AskPanel({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {speakingId !== null && (
+            <button
+              type="button"
+              onClick={stopSpeaking}
+              title="Mute / stop speaking"
+              aria-label="Mute chatbot voice"
+              className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-danger shadow-sm transition hover:opacity-90"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-3 w-3"
+              >
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <line x1="23" y1="9" x2="17" y2="15" />
+                <line x1="17" y1="9" x2="23" y2="15" />
+              </svg>
+              Mute
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setAutoSpeak((prev) => !prev)}
+            onClick={() => {
+              setAutoSpeak((prev) => {
+                if (prev) stopSpeaking();
+                return !prev;
+              });
+            }}
             title="Auto-play voice replies"
             className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
               autoSpeak
@@ -332,21 +386,44 @@ export function AskPanel({
                       <button
                         type="button"
                         onClick={() => void speakAnswer(item.id, item.answer)}
-                        className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-secondary transition hover:bg-secondary-soft"
+                        aria-label={
+                          speakingId === item.id ? 'Stop speaking' : 'Listen to answer'
+                        }
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                          speakingId === item.id
+                            ? 'bg-danger-soft text-danger hover:opacity-90'
+                            : 'text-secondary hover:bg-secondary-soft'
+                        }`}
                       >
-                        <svg
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          className="h-3 w-3"
-                        >
-                          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                          <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                        </svg>
-                        {speakingId === item.id ? 'Speaking...' : 'Listen'}
+                        {speakingId === item.id ? (
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            className="h-3 w-3"
+                          >
+                            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                            <line x1="23" y1="9" x2="17" y2="15" />
+                            <line x1="17" y1="9" x2="23" y2="15" />
+                          </svg>
+                        ) : (
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            className="h-3 w-3"
+                          >
+                            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                          </svg>
+                        )}
+                        {speakingId === item.id ? 'Mute' : 'Listen'}
                       </button>
                     </div>
                   </div>
