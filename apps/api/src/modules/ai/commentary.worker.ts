@@ -85,8 +85,10 @@ export class CommentaryWorker implements OnModuleInit, OnModuleDestroy {
               },
             });
 
-            await tx.outboxEvent.create({
-              data: {
+            await tx.outboxEvent.upsert({
+              where: { dedupeKey: `commentary:${item.ballEventId}` },
+              update: {},
+              create: {
                 eventType: 'commentary',
                 matchId: item.matchId,
                 seq: null,

@@ -65,55 +65,58 @@ export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
   }
 
   private async drainBatch(): Promise<number> {
-    const rows = await this.prisma.$queryRaw<
-      Array<{
-        id: string;
-        event_type: string;
-        match_id: string;
-        payload: unknown;
-        attempts: number;
-      }>
-    >`
-      SELECT id, event_type, match_id, payload, attempts
-      FROM outbox_events
-      WHERE published_at IS NULL
-        AND next_attempt_at <= NOW()
-      ORDER BY created_at ASC
-      LIMIT 25
-    `;
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<
+        Array<{
+          id: string;
+          event_type: string;
+          match_id: string;
+          payload: unknown;
+          attempts: number;
+        }>
+      >`
+        SELECT id, event_type, match_id, payload, attempts
+        FROM outbox_events
+        WHERE published_at IS NULL
+          AND next_attempt_at <= NOW()
+        ORDER BY created_at ASC
+        LIMIT 25
+        FOR UPDATE SKIP LOCKED
+      `;
 
-    if (rows.length === 0) return 0;
+      if (rows.length === 0) return 0;
 
-    for (const row of rows) {
-      const channel = matchChannelName(row.match_id);
-      const serialized = JSON.stringify(row.payload);
-      try {
-        if (this.redis.isHealthy()) {
-          await this.redis.publisher.publish(channel, serialized);
-        } else {
-          // Local single-instance fallback when Redis is unavailable
-          this.localBus.emit(channel, serialized);
+      for (const row of rows) {
+        const channel = matchChannelName(row.match_id);
+        const serialized = JSON.stringify(row.payload);
+        try {
+          if (this.redis.isHealthy()) {
+            await this.redis.publisher.publish(channel, serialized);
+          } else {
+            // Local single-instance fallback when Redis is unavailable
+            this.localBus.emit(channel, serialized);
+          }
+          await tx.outboxEvent.update({
+            where: { id: row.id },
+            data: { publishedAt: new Date() },
+          });
+        } catch (err) {
+          const nextAttempts = row.attempts + 1;
+          const backoffMs = Math.min(1000 * 2 ** Math.min(nextAttempts, 5), 30000);
+          await tx.outboxEvent.update({
+            where: { id: row.id },
+            data: {
+              attempts: nextAttempts,
+              nextAttemptAt: new Date(Date.now() + backoffMs),
+            },
+          });
+          this.logger.warn(
+            `Failed publishing outbox ${row.id} (attempt ${nextAttempts}): ${(err as Error).message}`,
+          );
         }
-        await this.prisma.outboxEvent.update({
-          where: { id: row.id },
-          data: { publishedAt: new Date() },
-        });
-      } catch (err) {
-        const nextAttempts = row.attempts + 1;
-        const backoffMs = Math.min(1000 * 2 ** Math.min(nextAttempts, 5), 30000);
-        await this.prisma.outboxEvent.update({
-          where: { id: row.id },
-          data: {
-            attempts: nextAttempts,
-            nextAttemptAt: new Date(Date.now() + backoffMs),
-          },
-        });
-        this.logger.warn(
-          `Failed publishing outbox ${row.id} (attempt ${nextAttempts}): ${(err as Error).message}`,
-        );
       }
-    }
 
-    return rows.length;
+      return rows.length;
+    });
   }
 }

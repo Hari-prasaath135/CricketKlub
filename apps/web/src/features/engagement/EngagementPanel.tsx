@@ -23,19 +23,45 @@ function rankBadge(rank: number): string {
   return 'text-ink-muted font-mono';
 }
 
+function getNextOpenTarget(match: MatchSummary): { innings: 1 | 2; over: number } {
+  const curInn = match.score.innings === 2 ? 2 : 1;
+  const nextOverSameInn = Math.floor(match.score.legalBalls / 6) + 2;
+  if (nextOverSameInn <= match.oversPerInnings) {
+    return { innings: curInn, over: nextOverSameInn };
+  }
+  if (curInn === 1) {
+    return { innings: 2, over: 1 };
+  }
+  return { innings: 2, over: match.oversPerInnings };
+}
+
+function isTargetLocked(
+  match: MatchSummary,
+  innings: 1 | 2,
+  over: number,
+): boolean {
+  if (match.status !== 'LIVE') return true;
+  if (innings < match.score.innings) return true;
+  if (innings === match.score.innings && match.score.legalBalls >= (over - 1) * 6) {
+    return true;
+  }
+  return false;
+}
+
 export function EngagementPanel({
   match,
   currentUserId,
   isAuthenticated,
   onRequireAuth,
 }: EngagementPanelProps) {
-  const defaultNextOver = match
-    ? Math.min(match.oversPerInnings, Math.floor(match.score.legalBalls / 6) + 2)
-    : 2;
+  const initialTarget = match
+    ? getNextOpenTarget(match)
+    : { innings: 1 as 1 | 2, over: 2 };
 
-  const [targetInnings, setTargetInnings] = useState<1 | 2>(1);
-  const [targetOver, setTargetOver] = useState<number>(defaultNextOver);
+  const [targetInnings, setTargetInnings] = useState<1 | 2>(initialTarget.innings);
+  const [targetOver, setTargetOver] = useState<number>(initialTarget.over);
   const [bucket, setBucket] = useState<PredictionBucket>('6-10');
+  const [leaderboardScope, setLeaderboardScope] = useState<'all' | 'match'>('all');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -43,24 +69,37 @@ export function EngagementPanel({
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
 
   const matchId = match?.id;
-  const matchLatestSeq = match?.latestSeq;
+  const matchStatus = match?.status;
+  const currentInnings = match?.score.innings ?? 1;
+  const currentLegalBalls = match?.score.legalBalls ?? 0;
+  const oversPerInnings = match?.oversPerInnings ?? 3;
+  const currentOverNumber = Math.floor(currentLegalBalls / 6) + 1;
 
+  // Refresh picks and leaderboard on mount, match switch, over completion, or match finish
   useEffect(() => {
     if (!matchId || !isAuthenticated) return;
-    httpClient
-      .getLeaderboard(matchId)
-      .then(setLeaderboard)
-      .catch(() => undefined);
-  }, [matchId, matchLatestSeq, isAuthenticated]);
+    let active = true;
+    void Promise.all([
+      httpClient.getMyPredictions(matchId).catch(() => null),
+      httpClient.getLeaderboard(matchId, leaderboardScope).catch(() => null),
+    ]).then(([picks, board]) => {
+      if (!active) return;
+      if (picks) setMyPicks(picks);
+      if (board) setLeaderboard(board);
+    });
+    return () => {
+      active = false;
+    };
+  }, [matchId, isAuthenticated, leaderboardScope, currentInnings, currentOverNumber, matchStatus]);
 
   if (!match) return null;
 
-  const currentOverIndex = Math.floor(match.score.legalBalls / 6) + 1;
-  const isOverLocked =
-    match.status !== 'LIVE' ||
-    targetInnings < match.score.innings ||
-    (targetInnings === match.score.innings &&
-      match.score.legalBalls >= (targetOver - 1) * 6);
+  // Automatically derive the next open target when the chosen over becomes locked
+  const nextOpen = getNextOpenTarget(match);
+  const selectedLocked = isTargetLocked(match, targetInnings, targetOver);
+  const effectiveInnings = selectedLocked ? nextOpen.innings : targetInnings;
+  const effectiveOver = selectedLocked ? nextOpen.over : targetOver;
+  const isOverLocked = isTargetLocked(match, effectiveInnings, effectiveOver);
 
   async function submitPrediction(e: React.FormEvent) {
     e.preventDefault();
@@ -75,15 +114,18 @@ export function EngagementPanel({
     try {
       const created = await httpClient.createPrediction(
         match.id,
-        targetInnings,
-        targetOver,
+        effectiveInnings,
+        effectiveOver,
         bucket,
       );
-      setMyPicks((prev) => [created, ...prev.slice(0, 9)]);
+      setMyPicks((prev) => [
+        created,
+        ...prev.filter((p) => p.id !== created.id).slice(0, 9),
+      ]);
       setStatusMsg(
-        `Locked in: Innings ${targetInnings}, Over ${targetOver} → ${bucket} runs`,
+        `Locked in: Innings ${effectiveInnings}, Over ${effectiveOver} → ${bucket} runs`,
       );
-      const updated = await httpClient.getLeaderboard(match.id);
+      const updated = await httpClient.getLeaderboard(match.id, leaderboardScope);
       setLeaderboard(updated);
     } catch (err) {
       setErrorMsg((err as Error).message);
@@ -98,12 +140,12 @@ export function EngagementPanel({
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-ink">Next-Over Bucket Poll</h3>
           <span className="rounded-full bg-primary-soft px-2 py-0.5 text-[10px] font-semibold text-primary">
-            Free Poll
+            +1 pt
           </span>
         </div>
         <p className="mt-1 text-xs text-ink-secondary">
-          Guess runs in an upcoming over before it starts (now Inn {match.score.innings},
-          Over {currentOverIndex}).
+          Guess runs in an upcoming over before it starts (now Inn {currentInnings},
+          Over {currentOverNumber}).
         </p>
 
         <form onSubmit={submitPrediction} className="mt-3 space-y-3">
@@ -117,11 +159,13 @@ export function EngagementPanel({
               </label>
               <select
                 id="poll-innings"
-                value={targetInnings}
+                value={effectiveInnings}
                 onChange={(e) => setTargetInnings(Number(e.target.value) as 1 | 2)}
                 className="mt-1 w-full rounded-lg border border-soft bg-subtle px-2.5 py-2 text-xs text-ink focus:border-primary focus:bg-surface focus:outline-none"
               >
-                <option value={1}>Innings 1</option>
+                <option value={1} disabled={currentInnings > 1}>
+                  Innings 1{currentInnings > 1 ? ' (Done)' : ''}
+                </option>
                 <option value={2}>Innings 2</option>
               </select>
             </div>
@@ -134,16 +178,20 @@ export function EngagementPanel({
               </label>
               <select
                 id="poll-over"
-                value={targetOver}
+                value={effectiveOver}
                 onChange={(e) => setTargetOver(Number(e.target.value))}
                 className="mt-1 w-full rounded-lg border border-soft bg-subtle px-2.5 py-2 text-xs text-ink focus:border-primary focus:bg-surface focus:outline-none"
               >
-                {Array.from({ length: match.oversPerInnings }, (_, i) => i + 1).map(
-                  (ov) => (
-                    <option key={ov} value={ov}>
-                      Over {ov}
-                    </option>
-                  ),
+                {Array.from({ length: oversPerInnings }, (_, i) => i + 1).map(
+                  (ov) => {
+                    const locked = isTargetLocked(match, effectiveInnings, ov);
+                    return (
+                      <option key={ov} value={ov} disabled={locked}>
+                        Over {ov}
+                        {locked ? ' (Locked)' : ''}
+                      </option>
+                    );
+                  },
                 )}
               </select>
             </div>
@@ -168,7 +216,9 @@ export function EngagementPanel({
 
           {isOverLocked && (
             <p className="text-[11px] text-warm">
-              Over {targetOver} has already started or finished. Pick a future over.
+              {match.status === 'COMPLETED'
+                ? 'This match has completed. Open the live match to vote.'
+                : `Over ${effectiveOver} has already started or finished. Pick a future over.`}
             </p>
           )}
           {errorMsg && (
@@ -201,33 +251,66 @@ export function EngagementPanel({
               Your Recent Picks
             </p>
             <ul className="mt-2 space-y-1.5 text-xs">
-              {myPicks.map((pick) => (
-                <li
-                  key={pick.id}
-                  className="flex items-center justify-between rounded-lg bg-subtle px-2.5 py-1.5"
-                >
-                  <span className="text-ink-secondary">
-                    Inn {pick.innings} Ov {pick.over}:{' '}
-                    <span className="font-semibold text-ink">{pick.bucket}</span>
-                  </span>
-                  <span className="text-[10px] font-semibold text-warm">
-                    {pick.isCorrect === null
-                      ? 'Pending'
-                      : pick.isCorrect
-                        ? 'Won +1'
-                        : 'Missed'}
-                  </span>
-                </li>
-              ))}
+              {myPicks.map((pick) => {
+                const outcomeClass =
+                  pick.isCorrect === null
+                    ? 'text-warm'
+                    : pick.isCorrect
+                      ? 'text-primary'
+                      : 'text-danger';
+                const outcomeText =
+                  pick.isCorrect === null
+                    ? 'Pending'
+                    : pick.isCorrect
+                      ? `Won +${pick.points ?? 1} pt${pick.actualRuns !== null ? ` (${pick.actualRuns}r)` : ''}`
+                      : `Missed${pick.actualRuns !== null ? ` (${pick.actualRuns}r)` : ''}`;
+                return (
+                  <li
+                    key={pick.id}
+                    className="flex items-center justify-between rounded-lg bg-subtle px-2.5 py-1.5"
+                  >
+                    <span className="text-ink-secondary">
+                      Inn {pick.innings} Ov {pick.over}:{' '}
+                      <span className="font-semibold text-ink">{pick.bucket}</span>
+                    </span>
+                    <span className={`text-[10px] font-semibold ${outcomeClass}`}>
+                      {outcomeText}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
           </div>
         )}
       </div>
 
       <div className="rounded-2xl border border-secondary/25 border-t-4 border-t-secondary bg-gradient-to-b from-secondary-soft/40 to-surface p-4 shadow-sm">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-ink">Poll Leaderboard</h3>
-          <span className="text-[10px] text-ink-muted">Top Guessers</span>
+          <div className="inline-flex rounded-full border border-soft bg-subtle p-0.5 text-[10px] font-semibold">
+            <button
+              type="button"
+              onClick={() => setLeaderboardScope('all')}
+              className={`rounded-full px-2 py-0.5 transition ${
+                leaderboardScope === 'all'
+                  ? 'bg-secondary text-white'
+                  : 'text-ink-secondary hover:text-ink'
+              }`}
+            >
+              All Matches
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeaderboardScope('match')}
+              className={`rounded-full px-2 py-0.5 transition ${
+                leaderboardScope === 'match'
+                  ? 'bg-secondary text-white'
+                  : 'text-ink-secondary hover:text-ink'
+              }`}
+            >
+              This Match
+            </button>
+          </div>
         </div>
 
         {!isAuthenticated ? (
@@ -243,7 +326,7 @@ export function EngagementPanel({
           </p>
         ) : leaderboard.length === 0 ? (
           <p className="mt-2 text-xs text-ink-secondary">
-            No poll guesses recorded yet.
+            No picks settled yet — lock in your next-over guess!
           </p>
         ) : (
           <ul className="mt-2 divide-y divide-soft text-xs">

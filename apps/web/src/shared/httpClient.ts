@@ -9,6 +9,8 @@ import type {
   PredictionBucket,
   PredictionDto,
   SignupResponse,
+  SpeakResponse,
+  TranscribeResponse,
 } from '@crcibuzz/contracts';
 
 const TOKEN_KEY = 'crcibuzz_token';
@@ -170,9 +172,14 @@ export const httpClient = {
       body: JSON.stringify({ innings, over, bucket }),
     }),
 
-  getLeaderboard: (matchId: string) =>
+  getMyPredictions: (matchId: string) =>
+    request<PredictionDto[]>(
+      `/api/matches/${encodeURIComponent(matchId)}/predictions/me`,
+    ),
+
+  getLeaderboard: (matchId: string, scope: 'all' | 'match' = 'all') =>
     request<LeaderboardEntry[]>(
-      `/api/matches/${encodeURIComponent(matchId)}/leaderboard`,
+      `/api/matches/${encodeURIComponent(matchId)}/leaderboard?scope=${scope}`,
     ),
 
   getChat: (matchId: string) =>
@@ -184,11 +191,32 @@ export const httpClient = {
       body: JSON.stringify({ text }),
     }),
 
+  getAskHistory: (matchId: string) =>
+    request<AskResponse[]>(`/api/matches/${encodeURIComponent(matchId)}/ask`),
+
   askMatch: (matchId: string, question: string) =>
     request<AskResponse>(`/api/matches/${encodeURIComponent(matchId)}/ask`, {
       method: 'POST',
       body: JSON.stringify({ question }),
     }),
+
+  transcribeAskAudio: (matchId: string, audioBase64: string, mimeType: string) =>
+    request<TranscribeResponse>(
+      `/api/matches/${encodeURIComponent(matchId)}/ask/transcribe`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ audioBase64, mimeType }),
+      },
+    ),
+
+  speakAskAnswer: (matchId: string, text: string, language?: string) =>
+    request<SpeakResponse>(
+      `/api/matches/${encodeURIComponent(matchId)}/ask/speak`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ text, language }),
+      },
+    ),
 
   adminSimulate: (
     matchId: string,

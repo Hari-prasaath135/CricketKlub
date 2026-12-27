@@ -40,12 +40,24 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     this.publisher.on('ready', () => {
       this.pubConnected = true;
     });
+    this.publisher.on('close', () => {
+      this.pubConnected = false;
+    });
+    this.publisher.on('end', () => {
+      this.pubConnected = false;
+    });
     this.publisher.on('error', (err) => {
       this.pubConnected = false;
       this.logger.warn(`Redis publisher error: ${err.message}`);
     });
     this.subscriber.on('ready', () => {
       this.subConnected = true;
+    });
+    this.subscriber.on('close', () => {
+      this.subConnected = false;
+    });
+    this.subscriber.on('end', () => {
+      this.subConnected = false;
     });
     this.subscriber.on('error', (err) => {
       this.subConnected = false;

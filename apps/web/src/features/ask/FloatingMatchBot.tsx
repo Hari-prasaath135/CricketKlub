@@ -30,11 +30,13 @@ export function FloatingMatchBot({
           role="dialog"
           aria-modal="false"
           aria-label="Match Agent Chat"
-          className="animate-toast-in fixed bottom-24 right-5 z-40 w-[calc(100vw-2.5rem)] max-w-sm overflow-hidden rounded-2xl shadow-2xl"
+          className="animate-toast-in fixed bottom-[72px] right-4 z-50 flex h-[410px] max-h-[60vh] w-[calc(100vw-2rem)] max-w-[300px] flex-col overflow-hidden rounded-2xl border border-soft bg-surface shadow-2xl ring-1 ring-ink/10"
         >
           <AskPanel
             matchId={matchId}
             isAuthenticated={isAuthenticated}
+            variant="popup"
+            onClose={() => setOpen(false)}
             onRequireAuth={() => {
               setOpen(false);
               onRequireAuth();
@@ -49,7 +51,7 @@ export function FloatingMatchBot({
         aria-label={open ? 'Close Match Agent' : 'Open Match Agent'}
         aria-expanded={open}
         title="Ask Match Agent"
-        className="fixed bottom-5 right-5 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-secondary text-white shadow-lg transition hover:scale-105 hover:shadow-xl focus:outline-none focus:ring-2 focus:ring-secondary/50"
+        className="fixed bottom-4 right-4 z-50 flex h-12 w-12 items-center justify-center rounded-full bg-secondary text-white shadow-lg transition hover:scale-105 hover:shadow-xl focus:outline-none focus:ring-2 focus:ring-secondary/50"
       >
         {open ? (
           <svg

@@ -287,6 +287,29 @@ export const AskResponseSchema = z.object({
 });
 export type AskResponse = z.infer<typeof AskResponseSchema>;
 
+export const TranscribeRequestSchema = z.object({
+  audioBase64: z.string().min(10).max(3_000_000),
+  mimeType: z.string().min(3).max(80).default('audio/webm'),
+});
+export type TranscribeRequest = z.infer<typeof TranscribeRequestSchema>;
+
+export const TranscribeResponseSchema = z.object({
+  transcript: z.string(),
+});
+export type TranscribeResponse = z.infer<typeof TranscribeResponseSchema>;
+
+export const SpeakRequestSchema = z.object({
+  text: z.string().trim().min(1).max(500),
+  language: z.string().trim().min(2).max(16).optional(),
+});
+export type SpeakRequest = z.infer<typeof SpeakRequestSchema>;
+
+export const SpeakResponseSchema = z.object({
+  audioBase64: z.string(),
+  mimeType: z.string(),
+});
+export type SpeakResponse = z.infer<typeof SpeakResponseSchema>;
+
 // --- WebSocket Frames ---
 
 export const WsCycleStartedFrameSchema = z.object({
@@ -415,3 +438,5 @@ export const WsClientFrameSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ping') }),
 ]);
 export type WsClientFrame = z.infer<typeof WsClientFrameSchema>;
+
+export * from './projection.js';

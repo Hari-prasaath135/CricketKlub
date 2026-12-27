@@ -46,7 +46,9 @@ export class WsGateway implements OnModuleDestroy {
       this.handleIncomingBroadcast(channel, message);
     });
     this.redis.subscriber.on('ready', () => {
-      void this.reconcileAllClients();
+      void this.resubscribeActiveChannels().then(() =>
+        this.reconcileAllClients(),
+      );
     });
   }
 
@@ -124,6 +126,21 @@ export class WsGateway implements OnModuleDestroy {
   private sendFrame(ws: WebSocket, frame: WsServerFrame): void {
     if (ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(frame));
+    }
+  }
+
+  private async resubscribeActiveChannels(): Promise<void> {
+    if (this.subscribedRedisChannels.size === 0) return;
+    const channels = [...this.subscribedRedisChannels];
+    try {
+      await this.redis.subscriber.subscribe(...channels);
+      this.logger.log(
+        `Re-subscribed to ${channels.length} active Redis match channel(s)`,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Redis channel re-subscribe failed: ${(err as Error).message}`,
+      );
     }
   }
 
