@@ -12,7 +12,6 @@ import {
 } from '@nestjs/common';
 import {
   CreateChatRequestSchema,
-  ReportChatRequestSchema,
   type ChatMessageDto,
 } from '@crcibuzz/contracts';
 import { CurrentUser, JwtAuthGuard } from '../auth/auth.guard.js';
@@ -25,11 +24,8 @@ export class ChatController {
 
   @Get(':id/chat')
   @UseGuards(JwtAuthGuard)
-  async getChat(
-    @Param('id') matchId: string,
-    @CurrentUser() user: AuthenticatedPrincipal,
-  ): Promise<ChatMessageDto[]> {
-    return this.chatService.listApprovedMessages(matchId, user.userId);
+  async getChat(@Param('id') matchId: string): Promise<ChatMessageDto[]> {
+    return this.chatService.listApprovedMessages(matchId);
   }
 
   @Post(':id/chat')
@@ -50,34 +46,5 @@ export class ChatController {
       userName: user.name,
       text: parsed.data.text,
     });
-  }
-
-  @Post(':id/chat/:messageId/report')
-  @UseGuards(JwtAuthGuard)
-  @HttpCode(HttpStatus.OK)
-  async reportChat(
-    @Param('messageId') messageId: string,
-    @Body() body: unknown,
-    @CurrentUser() user: AuthenticatedPrincipal,
-  ): Promise<{ ok: true }> {
-    const parsed = ReportChatRequestSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new BadRequestException(parsed.error.flatten());
-    }
-    return this.chatService.reportMessage({
-      messageId,
-      reporterId: user.userId,
-      reason: parsed.data.reason,
-    });
-  }
-
-  @Post(':id/chat/block/:targetUserId')
-  @UseGuards(JwtAuthGuard)
-  @HttpCode(HttpStatus.OK)
-  async blockUser(
-    @Param('targetUserId') targetUserId: string,
-    @CurrentUser() user: AuthenticatedPrincipal,
-  ): Promise<{ ok: true }> {
-    return this.chatService.blockUser(user.userId, targetUserId);
   }
 }

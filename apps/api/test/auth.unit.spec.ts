@@ -32,21 +32,22 @@ describe('AuthService unit tests', () => {
   });
 
   function createMockPrisma() {
+    type AsyncFn = (...args: unknown[]) => Promise<unknown>;
     const tx = {
       refreshToken: {
-        findUnique: jest.fn<(...args: any[]) => any>(),
-        updateMany: jest.fn<(...args: any[]) => any>(),
-        create: jest.fn<(...args: any[]) => any>(),
+        findUnique: jest.fn<AsyncFn>(),
+        updateMany: jest.fn<AsyncFn>(),
+        create: jest.fn<AsyncFn>(),
       },
     };
     const prisma = {
       user: {
-        findUnique: jest.fn<(...args: any[]) => any>(),
-        create: jest.fn<(...args: any[]) => any>(),
+        findUnique: jest.fn<AsyncFn>(),
+        create: jest.fn<AsyncFn>(),
       },
       refreshToken: {
-        create: jest.fn<(...args: any[]) => any>(),
-        updateMany: jest.fn<(...args: any[]) => any>(),
+        create: jest.fn<AsyncFn>(),
+        updateMany: jest.fn<AsyncFn>(),
       },
       $transaction: jest.fn(async (fn: (client: typeof tx) => Promise<unknown>) =>
         fn(tx),

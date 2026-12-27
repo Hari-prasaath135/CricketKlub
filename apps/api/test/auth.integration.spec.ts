@@ -16,6 +16,7 @@ describe('Authentication Integration (JWT + Bearer + Refresh + WS)', () => {
   let prisma: PrismaService;
   let baseUrl: string;
   let wsBaseUrl: string;
+  let liveMatchId: string;
   const createdEmails: string[] = [];
 
   beforeAll(async () => {
@@ -31,6 +32,12 @@ describe('Authentication Integration (JWT + Bearer + Refresh + WS)', () => {
     const port = typeof addr === 'object' && addr ? addr.port : 3001;
     baseUrl = `http://127.0.0.1:${port}`;
     wsBaseUrl = `ws://127.0.0.1:${port}`;
+
+    const matchesRes = await request(baseUrl).get('/api/matches').expect(200);
+    const live = (matchesRes.body as Array<{ id: string; status: string }>).find(
+      (m) => m.status === 'LIVE',
+    );
+    liveMatchId = live!.id;
   });
 
   afterAll(async () => {
@@ -170,14 +177,14 @@ describe('Authentication Integration (JWT + Bearer + Refresh + WS)', () => {
     expect(me.body.user.passwordHash).toBeUndefined();
 
     // Protected match routes reject unauthenticated access
-    await request(baseUrl).get('/api/matches/demo/leaderboard').expect(401);
-    await request(baseUrl).get('/api/matches/demo/chat').expect(401);
+    await request(baseUrl).get(`/api/matches/${liveMatchId}/leaderboard`).expect(401);
+    await request(baseUrl).get(`/api/matches/${liveMatchId}/chat`).expect(401);
     await request(baseUrl)
-      .post('/api/matches/demo/ask')
+      .post(`/api/matches/${liveMatchId}/ask`)
       .send({ question: 'What is the score?' })
       .expect(401);
     await request(baseUrl)
-      .post('/api/matches/demo/predictions')
+      .post(`/api/matches/${liveMatchId}/predictions`)
       .send({ innings: 1, over: 2, bucket: '6-10' })
       .expect(401);
   });
@@ -196,14 +203,14 @@ describe('Authentication Integration (JWT + Bearer + Refresh + WS)', () => {
       .send({ email, password: 'Password123!' })
       .expect(200);
 
-    const before = await prisma.match.findUnique({ where: { id: 'demo' } });
+    const before = await prisma.match.findUnique({ where: { id: liveMatchId } });
 
     await request(baseUrl)
-      .post('/api/matches/demo/simulate')
+      .post(`/api/matches/${liveMatchId}/simulate`)
       .set('Authorization', `Bearer ${fan.body.token}`)
       .expect(403);
 
-    const after = await prisma.match.findUnique({ where: { id: 'demo' } });
+    const after = await prisma.match.findUnique({ where: { id: liveMatchId } });
     expect(after?.latestSeq).toBe(before?.latestSeq);
 
     const admin = await request(baseUrl)
@@ -212,7 +219,7 @@ describe('Authentication Integration (JWT + Bearer + Refresh + WS)', () => {
       .expect(200);
 
     const sim = await request(baseUrl)
-      .post('/api/matches/demo/simulate')
+      .post(`/api/matches/${liveMatchId}/simulate`)
       .set('Authorization', `Bearer ${admin.body.token}`)
       .send({ advance: true })
       .expect(200);
@@ -288,7 +295,7 @@ describe('Authentication Integration (JWT + Bearer + Refresh + WS)', () => {
       userId?: string;
       role?: string;
     }>((resolve, reject) => {
-      const ws = new WebSocket(`${wsBaseUrl}/ws?matchId=demo&since=0`);
+      const ws = new WebSocket(`${wsBaseUrl}/ws?matchId=${liveMatchId}&since=0`);
       ws.on('open', () => {
         ws.send(JSON.stringify({ type: 'auth', token: login.body.token }));
       });
@@ -311,7 +318,7 @@ describe('Authentication Integration (JWT + Bearer + Refresh + WS)', () => {
     expect(authSuccess.role).toBe('FAN');
 
     const authError = await new Promise<{ type: string }>((resolve, reject) => {
-      const ws = new WebSocket(`${wsBaseUrl}/ws?matchId=demo&since=0`);
+      const ws = new WebSocket(`${wsBaseUrl}/ws?matchId=${liveMatchId}&since=0`);
       ws.on('open', () => {
         ws.send(JSON.stringify({ type: 'auth', token: 'invalid.jwt.token' }));
       });

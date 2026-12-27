@@ -2,9 +2,29 @@ import type {
   BallDelivery,
   DismissalType,
   ExtraType,
+  LineupSummary,
   MatchStatus,
+  PlayerBatterStat,
+  PlayerBowlerStat,
   PredictionBucket,
 } from '@crcibuzz/contracts';
+import { getTeamRoster } from './rosters.js';
+
+export interface EngineLineupState {
+  strikerIndex: number;
+  nonStrikerIndex: number;
+  nextBatterIndex: number;
+  bowlerSlotIndex: number;
+  lastBowlerIndex: number | null;
+  batters: PlayerBatterStat[];
+  bowlers: Array<{
+    playerIndex: number;
+    name: string;
+    legalBalls: number;
+    runsConceded: number;
+    wickets: number;
+  }>;
+}
 
 export interface EngineMatchState {
   matchStatus: MatchStatus;
@@ -21,6 +41,7 @@ export interface EngineMatchState {
   targetRuns: number | null;
   strikerOnStrike: boolean;
   resultSummary: string | null;
+  lineup?: EngineLineupState;
 }
 
 export interface DeliveryInput {
@@ -41,6 +62,70 @@ export interface DeliveryTransition {
   inningsCompleted: boolean;
   completedOverNumber: number | null;
   matchCompleted: boolean;
+  strikerName: string;
+  nonStrikerName: string;
+  bowlerName: string;
+  dismissedPlayerName: string | null;
+}
+
+export function createInitialLineupState(
+  battingTeam: string,
+  bowlingTeam: string,
+): EngineLineupState {
+  const batRoster = getTeamRoster(battingTeam);
+  const bowlRoster = getTeamRoster(bowlingTeam);
+  return {
+    strikerIndex: 0,
+    nonStrikerIndex: 1,
+    nextBatterIndex: 2,
+    bowlerSlotIndex: 0,
+    lastBowlerIndex: null,
+    batters: batRoster.players.map((p) => ({
+      name: p.name,
+      runs: 0,
+      balls: 0,
+      fours: 0,
+      sixes: 0,
+      out: false,
+      dismissalText: null,
+    })),
+    bowlers: bowlRoster.bowlerIndices.map((playerIndex) => ({
+      playerIndex,
+      name: bowlRoster.players[playerIndex]?.name ?? `Bowler ${playerIndex + 1}`,
+      legalBalls: 0,
+      runsConceded: 0,
+      wickets: 0,
+    })),
+  };
+}
+
+export function buildLineupSummary(lineup?: EngineLineupState): LineupSummary {
+  if (!lineup) {
+    return {
+      striker: null,
+      nonStriker: null,
+      bowler: null,
+      batters: [],
+      bowlers: [],
+    };
+  }
+  const toBowlerStat = (b: EngineLineupState['bowlers'][number]): PlayerBowlerStat => ({
+    name: b.name,
+    legalBalls: b.legalBalls,
+    overs: formatOvers(b.legalBalls),
+    runsConceded: b.runsConceded,
+    wickets: b.wickets,
+  });
+  const activeBowler = lineup.bowlers[lineup.bowlerSlotIndex];
+  return {
+    striker: lineup.batters[lineup.strikerIndex] ?? null,
+    nonStriker: lineup.batters[lineup.nonStrikerIndex] ?? null,
+    bowler: activeBowler ? toBowlerStat(activeBowler) : null,
+    batters: lineup.batters.filter((b) => b.balls > 0 || b.out || b.name === lineup.batters[lineup.strikerIndex]?.name || b.name === lineup.batters[lineup.nonStrikerIndex]?.name),
+    bowlers: lineup.bowlers
+      .filter((b) => b.legalBalls > 0 || b.runsConceded > 0 || b.wickets > 0 || b === activeBowler)
+      .map(toBowlerStat),
+  };
 }
 
 export class CricketRuleError extends Error {
@@ -152,6 +237,7 @@ export function createInitialMatchState(params: {
     targetRuns: null,
     strikerOnStrike: true,
     resultSummary: null,
+    lineup: createInitialLineupState(teamA, teamB),
   };
 }
 
@@ -179,6 +265,62 @@ export function applyDelivery(
     throw new CricketRuleError('Legal balls cannot exceed innings limit');
   }
 
+  // Clone or initialize lineup state for deterministic player tracking
+  const currentLineup: EngineLineupState = state.lineup
+    ? {
+        ...state.lineup,
+        batters: state.lineup.batters.map((b) => ({ ...b })),
+        bowlers: state.lineup.bowlers.map((b) => ({ ...b })),
+      }
+    : createInitialLineupState(state.battingTeam, state.bowlingTeam);
+
+  const strikerBefore = currentLineup.batters[currentLineup.strikerIndex];
+  const nonStrikerBefore = currentLineup.batters[currentLineup.nonStrikerIndex];
+  const bowlerBefore = currentLineup.bowlers[currentLineup.bowlerSlotIndex];
+  const strikerName = strikerBefore?.name ?? 'Batter 1';
+  const nonStrikerName = nonStrikerBefore?.name ?? 'Batter 2';
+  const bowlerName = bowlerBefore?.name ?? 'Bowler 1';
+
+  // Update batter stats
+  if (strikerBefore) {
+    strikerBefore.runs += input.batterRuns;
+    if (input.extraType !== 'WIDE') {
+      strikerBefore.balls += 1;
+    }
+    if (input.batterRuns === 4) strikerBefore.fours += 1;
+    if (input.batterRuns === 6) strikerBefore.sixes += 1;
+  }
+
+  // Update bowler stats
+  if (bowlerBefore) {
+    const chargedToBowler =
+      input.extraType === 'BYE' || input.extraType === 'LEG_BYE'
+        ? 0
+        : input.batterRuns + input.extraRuns;
+    bowlerBefore.runsConceded += chargedToBowler;
+    if (isLegal) {
+      bowlerBefore.legalBalls += 1;
+    }
+    if (input.wicket && input.dismissalType !== 'RUN_OUT') {
+      bowlerBefore.wickets += 1;
+    }
+  }
+
+  // Handle dismissal & next batter replacement
+  let dismissedPlayerName: string | null = null;
+  if (input.wicket && strikerBefore) {
+    dismissedPlayerName = strikerBefore.name;
+    strikerBefore.out = true;
+    strikerBefore.dismissalText =
+      input.dismissalType === 'RUN_OUT'
+        ? 'run out'
+        : `${input.dismissalType.toLowerCase()} b ${bowlerName}`;
+    if (currentLineup.nextBatterIndex < currentLineup.batters.length) {
+      currentLineup.strikerIndex = currentLineup.nextBatterIndex;
+      currentLineup.nextBatterIndex += 1;
+    }
+  }
+
   // Strike rotation: odd runs rotate strike; end of over also rotates strike.
   const runsForStrike =
     input.extraType === 'WIDE' || input.extraType === 'NO_BALL'
@@ -186,9 +328,25 @@ export function applyDelivery(
       : totalRunsOnBall;
 
   let nextStriker = runsForStrike % 2 === 1 ? !state.strikerOnStrike : state.strikerOnStrike;
+  if (runsForStrike % 2 === 1) {
+    const tmp = currentLineup.strikerIndex;
+    currentLineup.strikerIndex = currentLineup.nonStrikerIndex;
+    currentLineup.nonStrikerIndex = tmp;
+  }
+
   const completedOver = isLegal && nextLegalBalls > 0 && nextLegalBalls % 6 === 0;
   if (completedOver) {
     nextStriker = !nextStriker;
+    const tmp = currentLineup.strikerIndex;
+    currentLineup.strikerIndex = currentLineup.nonStrikerIndex;
+    currentLineup.nonStrikerIndex = tmp;
+
+    // Rotate to next bowler (never consecutive overs)
+    if (currentLineup.bowlers.length > 1) {
+      currentLineup.lastBowlerIndex = currentLineup.bowlerSlotIndex;
+      currentLineup.bowlerSlotIndex =
+        (currentLineup.bowlerSlotIndex + 1) % currentLineup.bowlers.length;
+    }
   }
 
   const overNumber = Math.floor(state.legalBalls / 6) + 1;
@@ -207,6 +365,7 @@ export function applyDelivery(
     legalBalls: nextLegalBalls,
     extras: nextExtras,
     strikerOnStrike: nextStriker,
+    lineup: currentLineup,
   };
 
   let matchCompleted = false;
@@ -224,6 +383,7 @@ export function applyDelivery(
         extras: 0,
         targetRuns: nextRuns + 1,
         strikerOnStrike: true,
+        lineup: createInitialLineupState(state.teamB, state.teamA),
       };
     } else {
       matchCompleted = true;
@@ -263,6 +423,10 @@ export function applyDelivery(
     inningsCompleted,
     completedOverNumber: completedOver || inningsCompleted ? overNumber : null,
     matchCompleted,
+    strikerName,
+    nonStrikerName,
+    bowlerName,
+    dismissedPlayerName,
   };
 }
 
