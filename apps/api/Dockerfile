@@ -33,5 +33,8 @@ COPY --from=builder /app/apps/api/dist ./apps/api/dist
 COPY --from=builder /app/apps/api/node_modules ./apps/api/node_modules
 COPY --from=builder /app/apps/api/prisma ./apps/api/prisma
 
+WORKDIR /app/apps/api
+
 EXPOSE 3001
-CMD ["node", "apps/api/dist/main.js"]
+
+CMD ["/bin/sh", "-c", "./node_modules/.bin/prisma migrate deploy && exec node dist/main.js"]
