@@ -12,6 +12,7 @@ describe('Crcibuzz API & Native WS Integration', () => {
   let app: INestApplication;
   let baseUrl: string;
   let wsBaseUrl: string;
+  let liveMatchId: string;
 
   beforeAll(async () => {
     process.env.SIMULATOR_ENABLED = 'false';
@@ -25,15 +26,23 @@ describe('Crcibuzz API & Native WS Integration', () => {
     const port = typeof addr === 'object' && addr ? addr.port : 3001;
     baseUrl = `http://127.0.0.1:${port}`;
     wsBaseUrl = `ws://127.0.0.1:${port}`;
+
+    const matchesRes = await request(baseUrl).get('/api/matches').expect(200);
+    const live = (matchesRes.body as Array<{ id: string; status: string }>).find(
+      (m) => m.status === 'LIVE',
+    );
+    liveMatchId = live!.id;
   });
 
   afterAll(async () => {
     await app.close();
   });
 
-  it('GET /api/health returns { status: "ok" }', async () => {
+  it('GET /api/health returns { status: "ok" } and live match uses a real ID', async () => {
     const res = await request(baseUrl).get('/api/health').expect(200);
     expect(res.body).toEqual({ status: 'ok' });
+    expect(liveMatchId).toBeTruthy();
+    expect(liveMatchId).not.toBe('demo');
   });
 
   it('enforces fan vs admin roles and supports refresh token rotation', async () => {
@@ -57,9 +66,21 @@ describe('Crcibuzz API & Native WS Integration', () => {
 
     // Fan cannot trigger simulation
     await request(baseUrl)
-      .post('/api/matches/demo/simulate')
+      .post(`/api/matches/${liveMatchId}/simulate`)
       .set('Authorization', `Bearer ${login.body.token}`)
       .expect(403);
+
+    // Removed report & block endpoints return 404
+    await request(baseUrl)
+      .post(`/api/matches/${liveMatchId}/chat/fake-msg/report`)
+      .set('Authorization', `Bearer ${login.body.token}`)
+      .send({ reason: 'spam' })
+      .expect(404);
+
+    await request(baseUrl)
+      .post(`/api/matches/${liveMatchId}/chat/block/fake-user`)
+      .set('Authorization', `Bearer ${login.body.token}`)
+      .expect(404);
 
     // Refresh token rotation works and invalidates old token
     const refreshed = await request(baseUrl)
@@ -80,7 +101,7 @@ describe('Crcibuzz API & Native WS Integration', () => {
       .expect(200);
 
     const sim = await request(baseUrl)
-      .post('/api/matches/demo/simulate')
+      .post(`/api/matches/${liveMatchId}/simulate`)
       .set('Authorization', `Bearer ${adminLogin.body.token}`)
       .send({ oversPerInnings: 4, advance: true })
       .expect(200);
@@ -103,7 +124,7 @@ describe('Crcibuzz API & Native WS Integration', () => {
 
     const frames: Array<{ type: string; seq?: number; highWaterMark?: number }> = [];
     await new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(`${wsBaseUrl}/ws?matchId=demo&since=0`);
+      const ws = new WebSocket(`${wsBaseUrl}/ws?matchId=${liveMatchId}&since=0`);
       ws.on('open', () => {
         ws.send(JSON.stringify({ type: 'auth', token: login.body.token }));
       });

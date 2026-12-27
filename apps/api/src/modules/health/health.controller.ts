@@ -16,7 +16,7 @@ export class HealthController {
 
   @Get('ready')
   async getReadiness(): Promise<{ status: string; postgres: boolean; redis: boolean }> {
-    let postgres = false;
+    let postgres: boolean;
     try {
       await this.prisma.$queryRaw`SELECT 1`;
       postgres = true;

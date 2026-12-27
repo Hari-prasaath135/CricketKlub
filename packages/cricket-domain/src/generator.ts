@@ -70,7 +70,7 @@ export function generateSimulatedDelivery(
 
   // Remaining ~82%: legal batting runs (0, 1, 2, 3, 4, 6)
   const runRoll = rng.next();
-  let batterRuns = 0;
+  let batterRuns: number;
   if (runRoll < 0.34) batterRuns = 0;
   else if (runRoll < 0.68) batterRuns = 1;
   else if (runRoll < 0.78) batterRuns = 2;

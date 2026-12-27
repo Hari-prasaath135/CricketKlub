@@ -184,18 +184,6 @@ export const httpClient = {
       body: JSON.stringify({ text }),
     }),
 
-  reportChat: (matchId: string, messageId: string, reason: string) =>
-    request<{ ok: true }>(
-      `/api/matches/${encodeURIComponent(matchId)}/chat/${encodeURIComponent(messageId)}/report`,
-      { method: 'POST', body: JSON.stringify({ reason }) },
-    ),
-
-  blockUser: (matchId: string, targetUserId: string) =>
-    request<{ ok: true }>(
-      `/api/matches/${encodeURIComponent(matchId)}/chat/block/${encodeURIComponent(targetUserId)}`,
-      { method: 'POST' },
-    ),
-
   askMatch: (matchId: string, question: string) =>
     request<AskResponse>(`/api/matches/${encodeURIComponent(matchId)}/ask`, {
       method: 'POST',

@@ -68,9 +68,6 @@ model User {
   refreshTokens   RefreshToken[]
   predictions     QuizPrediction[]
   chatMessages    ChatMessage[]
-  chatReports     ChatReport[]
-  blocksInitiated UserBlock[]      @relation("Blocker")
-  blocksReceived  UserBlock[]      @relation("Blocked")
 
   @@map("users")
 }
@@ -229,39 +226,11 @@ model ChatMessage {
   moderationReason String?          @map("moderation_reason")
   createdAt        DateTime         @default(now()) @map("created_at")
 
-  user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  match   Match        @relation(fields: [matchId], references: [id], onDelete: Cascade)
-  reports ChatReport[]
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
 
   @@index([matchId, moderationStatus, createdAt])
   @@map("chat_messages")
-}
-
-model ChatReport {
-  id         String   @id @default(uuid())
-  messageId  String   @map("message_id")
-  reporterId String   @map("reporter_id")
-  reason     String
-  createdAt  DateTime @default(now()) @map("created_at")
-
-  message  ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
-  reporter User        @relation(fields: [reporterId], references: [id], onDelete: Cascade)
-
-  @@unique([messageId, reporterId])
-  @@map("chat_reports")
-}
-
-model UserBlock {
-  id            String   @id @default(uuid())
-  blockerId     String   @map("blocker_id")
-  blockedUserId String   @map("blocked_user_id")
-  createdAt     DateTime @default(now()) @map("created_at")
-
-  blocker User @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
-  blocked User @relation("Blocked", fields: [blockedUserId], references: [id], onDelete: Cascade)
-
-  @@unique([blockerId, blockedUserId])
-  @@map("user_blocks")
 }
 
 model Commentary {

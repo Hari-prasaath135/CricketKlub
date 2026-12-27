@@ -11,12 +11,11 @@ import { getEnv } from '../config/env.js';
 import { MatchWriteService } from '../matches/match-write.service.js';
 import { PrismaService } from '../persistence/persistence.service.js';
 
-const SIMULATOR_ADVISORY_LOCK_KEY = 948271;
-
 @Injectable()
 export class SimulatorService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SimulatorService.name);
   private timer: NodeJS.Timeout | null = null;
+  private running = false;
   private ticking = false;
 
   constructor(
@@ -25,12 +24,11 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    await this.matchWrite.ensureDemoMatchInitialized();
+    await this.matchWrite.ensureLiveMatchInitialized();
     const env = getEnv();
     if (env.SIMULATOR_ENABLED) {
-      this.timer = setInterval(() => {
-        void this.tick();
-      }, env.SIMULATOR_INTERVAL_MS);
+      this.running = true;
+      this.scheduleNextTick(0);
       this.logger.log(
         `Automatic simulator started (interval=${env.SIMULATOR_INTERVAL_MS}ms, defaultOvers=${env.SIMULATOR_DEFAULT_OVERS})`,
       );
@@ -38,49 +36,71 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
+    this.running = false;
     if (this.timer) {
-      clearInterval(this.timer);
+      clearTimeout(this.timer);
       this.timer = null;
     }
+  }
+
+  private scheduleNextTick(delayMs: number): void {
+    if (!this.running) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      void this.runLoopTick();
+    }, Math.max(50, delayMs));
+  }
+
+  private async runLoopTick(): Promise<void> {
+    const env = getEnv();
+    const startedAt = Date.now();
+    await this.tick();
+    const elapsedMs = Date.now() - startedAt;
+    if (elapsedMs > 1000) {
+      this.logger.warn(`Simulator tick took ${elapsedMs}ms`);
+    }
+    this.scheduleNextTick(env.SIMULATOR_INTERVAL_MS - elapsedMs);
   }
 
   async tick(): Promise<void> {
     if (this.ticking) return;
     this.ticking = true;
     try {
-      const lockRes = await this.prisma.$queryRaw<Array<{ acquired: boolean }>>`
-        SELECT pg_try_advisory_lock(${SIMULATOR_ADVISORY_LOCK_KEY}) AS acquired
-      `;
-      if (!lockRes[0]?.acquired) {
-        return; // Another replica holds the simulator lock
-      }
+      const env = getEnv();
+      const liveMatch = await this.prisma.match.findFirst({
+        where: { status: 'LIVE' },
+        orderBy: { updatedAt: 'desc' },
+        select: { id: true, status: true, lastDeliveryAt: true },
+      });
 
-      try {
-        const match = await this.prisma.match.findUnique({
-          where: { id: 'demo' },
+      if (!liveMatch) {
+        const lastCompleted = await this.prisma.match.findFirst({
+          where: { status: 'COMPLETED' },
+          orderBy: { updatedAt: 'desc' },
+          select: { id: true, lastDeliveryAt: true },
         });
-        if (!match) {
-          await this.matchWrite.ensureDemoMatchInitialized();
+        if (!lastCompleted) {
+          await this.matchWrite.ensureLiveMatchInitialized();
           return;
         }
-
-        const env = getEnv();
-        if (match.status === 'COMPLETED') {
-          const lastMs = match.lastDeliveryAt?.getTime() ?? 0;
-          if (Date.now() - lastMs >= env.SIMULATOR_COOLDOWN_MS) {
-            await this.matchWrite.startNextCycle('demo');
-            this.logger.log('Started next demo match cycle');
-          }
-          return;
+        const lastMs = lastCompleted.lastDeliveryAt?.getTime() ?? 0;
+        if (Date.now() - lastMs >= env.SIMULATOR_COOLDOWN_MS) {
+          const newId = await this.matchWrite.startNextCycle(lastCompleted.id);
+          this.logger.log(`Started next match ${newId}`);
         }
-
-        const delivery = generateSimulatedDelivery();
-        await this.matchWrite.recordDelivery('demo', delivery);
-      } finally {
-        await this.prisma.$queryRaw`
-          SELECT pg_advisory_unlock(${SIMULATOR_ADVISORY_LOCK_KEY})
-        `;
+        return;
       }
+
+      // Skip if another instance already committed a delivery inside this window
+      const lastMs = liveMatch.lastDeliveryAt?.getTime() ?? 0;
+      if (lastMs > 0 && Date.now() - lastMs < env.SIMULATOR_INTERVAL_MS * 0.75) {
+        return;
+      }
+
+      // Row-level SELECT ... FOR UPDATE inside recordDelivery serializes writes
+      // cleanly across instances without leaking session advisory locks.
+      const delivery = generateSimulatedDelivery();
+      await this.matchWrite.recordDelivery(liveMatch.id, delivery);
     } catch (err) {
       this.logger.warn(`Simulator tick error: ${(err as Error).message}`);
     } finally {

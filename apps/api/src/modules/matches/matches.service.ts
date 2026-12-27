@@ -14,9 +14,17 @@ export class MatchesService {
 
   async getMatches(): Promise<MatchSummary[]> {
     const env = getEnv();
-    const matches = await this.prisma.match.findMany({
-      orderBy: { id: 'asc' },
+    const liveMatches = await this.prisma.match.findMany({
+      where: { status: 'LIVE' },
+      orderBy: { updatedAt: 'desc' },
+      take: 5,
     });
+    const completedMatches = await this.prisma.match.findMany({
+      where: { status: 'COMPLETED' },
+      orderBy: { updatedAt: 'desc' },
+      take: 10,
+    });
+    const matches = [...liveMatches, ...completedMatches];
 
     const results: MatchSummary[] = [];
     for (const m of matches) {
