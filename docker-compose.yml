@@ -1,0 +1,96 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: crcibuzz-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-crcibuzz}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-crcibuzz_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-cricklub}
+    ports:
+      - '5433:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-crcibuzz} -d ${POSTGRES_DB:-cricklub}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: crcibuzz-redis
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api-1:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: crcibuzz-api-1
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: postgresql://${POSTGRES_USER:-crcibuzz}:${POSTGRES_PASSWORD:-crcibuzz_dev_password}@postgres:5432/${POSTGRES_DB:-cricklub}?schema=public
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-production-at-least-32-chars}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173,http://localhost:8080}
+      WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:8080}
+      SIMULATOR_ENABLED: 'true'
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-qwen/qwen3.8-27b}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+    command: >
+      sh -c "./apps/api/node_modules/.bin/prisma migrate deploy --schema apps/api/prisma/schema.prisma && node apps/api/dist/main.js"
+    restart: unless-stopped
+
+  api-2:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: crcibuzz-api-2
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: postgresql://${POSTGRES_USER:-crcibuzz}:${POSTGRES_PASSWORD:-crcibuzz_dev_password}@postgres:5432/${POSTGRES_DB:-cricklub}?schema=public
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-production-at-least-32-chars}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173,http://localhost:8080}
+      WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:8080}
+      SIMULATOR_ENABLED: 'false'
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-qwen/qwen3.8-27b}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: crcibuzz-nginx
+    depends_on:
+      - api-1
+      - api-2
+    ports:
+      - '8080:8080'
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
