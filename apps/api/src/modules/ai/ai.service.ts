@@ -2,6 +2,8 @@ import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import {
   FIXTURE_ROTATION,
   getFixtureForCycle,
+  projectMatchPlayers,
+  TEAM_SQUADS,
   type AskResponse,
   type BallEventDto,
 } from '@crcibuzz/contracts';
@@ -240,6 +242,98 @@ export class AiService {
 
     const q = question.toLowerCase();
 
+    // If the user explicitly names a different team than the live match,
+    // answer about THAT team (upcoming / completed / not live) instead of
+    // wrongly returning the live match's players or score.
+    const liveTeamLower = `${match.teamA} ${match.teamB}`.toLowerCase();
+    const mentionedOtherTeam = Object.keys(TEAM_SQUADS).find((team) => {
+      if (liveTeamLower.includes(team.toLowerCase())) return false;
+      const city = team.split(' ')[0]?.toLowerCase() ?? '';
+      return city.length >= 4 && new RegExp(`\\b${city}\\b`, 'i').test(q);
+    });
+
+    if (mentionedOtherTeam) {
+      const completedMatch = completedRows.find(
+        (c) =>
+          c.teamA.toLowerCase() === mentionedOtherTeam.toLowerCase() ||
+          c.teamB.toLowerCase() === mentionedOtherTeam.toLowerCase(),
+      );
+      const upcomingMatch = upcomingList.find((u) =>
+        u.toLowerCase().includes(mentionedOtherTeam.toLowerCase()),
+      );
+
+      let answer: string;
+      if (upcomingMatch && /\b(striker|bowler|batter|batsman|crease|score|batting|bowling|live)\b/.test(q)) {
+        answer = `${mentionedOtherTeam} are not playing live right now. Up next: ${upcomingMatch.replace(/^Match #\d+:\s*/, '')}.`;
+      } else if (completedMatch) {
+        answer = `${mentionedOtherTeam}'s latest match (${completedMatch.teamA} vs ${completedMatch.teamB}) is completed: ${completedMatch.resultSummary ?? `${completedMatch.runs}/${completedMatch.wickets} in ${formatOvers(completedMatch.legalBalls)} ov`}.`;
+      } else if (upcomingMatch) {
+        answer = `${mentionedOtherTeam}'s next match is ${upcomingMatch.replace(/^Match #\d+:\s*/, '')}.`;
+      } else {
+        answer = `${mentionedOtherTeam} are not in the current live match (${match.teamA} vs ${match.teamB}).`;
+      }
+
+      return this.persistAsk({
+        matchId,
+        cycleId: match.currentCycleId,
+        userId,
+        question,
+        answer,
+        grounded: true,
+        source: 'deterministic',
+      });
+    }
+
+    // Load current-cycle balls so player projection matches the live scorecard 1:1
+    const allCycleBalls = await this.prisma.ballEvent.findMany({
+      where: { matchId, cycleId: match.currentCycleId ?? undefined },
+      orderBy: { seq: 'asc' },
+    });
+    const cycleBallDtos = allCycleBalls.map(
+      (b) => b.postBallState as unknown as BallEventDto,
+    );
+    const projected = projectMatchPlayers(
+      {
+        currentCycleId: match.currentCycleId ?? '',
+        cycleNumber: currentCycleNumber,
+        teamA: match.teamA,
+        teamB: match.teamB,
+        battingTeam: match.battingTeam,
+        bowlingTeam: match.bowlingTeam,
+        score: {
+          innings: match.currentInnings,
+          runs: match.runs,
+          wickets: match.wickets,
+          legalBalls: match.legalBalls,
+          over,
+          extras: match.extras,
+          oversPerInnings: match.oversPerInnings,
+          targetRuns: match.targetRuns,
+          runRate,
+        },
+      },
+      cycleBallDtos,
+    );
+
+    const { striker, nonStriker, bowler } = projected.lineup;
+    const playerSummaryLines = [
+      `Toss winner: ${projected.tossWinner}.`,
+      striker
+        ? `Striker: ${striker.name} (${striker.runs} off ${striker.balls} balls, ${striker.fours}x4, ${striker.sixes}x6).`
+        : null,
+      nonStriker
+        ? `Non-striker: ${nonStriker.name} (${nonStriker.runs} off ${nonStriker.balls} balls).`
+        : null,
+      bowler
+        ? `Current bowler: ${bowler.name} (${bowler.overs} ov, ${bowler.wickets}/${bowler.runsConceded}).`
+        : null,
+      projected.topBatter
+        ? `Top scorer: ${projected.topBatter.name} (${projected.topBatter.runs} off ${projected.topBatter.balls}).`
+        : null,
+    ]
+      .filter(Boolean)
+      .join(' ');
+
     // Deterministic fast paths — simplified, direct answers to only what was asked
     if (/\b(upcoming|next\s+match|schedule|fixtures?)\b/.test(q) && q.length < 90) {
       const next = upcomingList.slice(0, 3).map((s) => s.replace(/^Match #\d+:\s*/, ''));
@@ -326,6 +420,75 @@ export class AiService {
         });
       }
 
+      if (/\bnon[\s-]?striker\b/.test(q)) {
+        const answer = nonStriker
+          ? `${nonStriker.name} is at the non-striker's end (${nonStriker.runs} off ${nonStriker.balls} balls) for ${match.battingTeam}.`
+          : `${match.battingTeam} are batting against ${match.bowlingTeam} (${match.runs}/${match.wickets} in ${over} ov).`;
+        return this.persistAsk({
+          matchId,
+          cycleId: match.currentCycleId,
+          userId,
+          question,
+          answer,
+          grounded: true,
+          source: 'deterministic',
+        });
+      }
+
+      if (/\bstriker\b/.test(q)) {
+        const answer = striker
+          ? `${striker.name} is on strike (${striker.runs} off ${striker.balls} balls) for ${match.battingTeam}.`
+          : `${match.battingTeam} are batting against ${match.bowlingTeam} (${match.runs}/${match.wickets} in ${over} ov).`;
+        return this.persistAsk({
+          matchId,
+          cycleId: match.currentCycleId,
+          userId,
+          question,
+          answer,
+          grounded: true,
+          source: 'deterministic',
+        });
+      }
+
+      if (/\b(current\s+bowler|who\s*(is|'s)?\s*bowling|bowler)\b/.test(q)) {
+        const answer = bowler
+          ? `${bowler.name} is bowling for ${match.bowlingTeam} (${bowler.overs} ov, ${bowler.wickets}/${bowler.runsConceded}).`
+          : `${match.bowlingTeam} are bowling against ${match.battingTeam}.`;
+        return this.persistAsk({
+          matchId,
+          cycleId: match.currentCycleId,
+          userId,
+          question,
+          answer,
+          grounded: true,
+          source: 'deterministic',
+        });
+      }
+
+      if (/\btoss\b/.test(q)) {
+        return this.persistAsk({
+          matchId,
+          cycleId: match.currentCycleId,
+          userId,
+          question,
+          answer: `${projected.tossWinner} won the toss.`,
+          grounded: true,
+          source: 'deterministic',
+        });
+      }
+
+      if (/\b(top\s+scorer|highest\s+scorer)\b/.test(q) && projected.topBatter) {
+        return this.persistAsk({
+          matchId,
+          cycleId: match.currentCycleId,
+          userId,
+          question,
+          answer: `${projected.topBatter.name} is the top scorer with ${projected.topBatter.runs} off ${projected.topBatter.balls} balls.`,
+          grounded: true,
+          source: 'deterministic',
+        });
+      }
+
       if (/\bwho\s*(is|'s)?\s*(batting|bowling)\b/.test(q)) {
         return this.persistAsk({
           matchId,
@@ -364,16 +527,9 @@ export class AiService {
       }
     }
 
-    const recentBalls = await this.prisma.ballEvent.findMany({
-      where: { matchId, cycleId: match.currentCycleId ?? undefined },
-      orderBy: { seq: 'desc' },
-      take: 24,
-    });
-
-    const recentBallsText = recentBalls
-      .reverse()
-      .map((b) => {
-        const dto = b.postBallState as unknown as BallEventDto;
+    const recentBallsText = cycleBallDtos
+      .slice(-24)
+      .map((dto) => {
         const w = dto.delivery.wicket ? ` WICKET(${dto.delivery.dismissalType})` : '';
         const ex =
           dto.delivery.extraType !== 'NONE'
@@ -385,7 +541,7 @@ export class AiService {
 
     const matchSummaryText =
       `${activeSummary}\n` +
-      `NOTE: Individual player, striker, non-striker, and bowler names are not stored on the server scorecard; only team-level stats and ball-by-ball deliveries are available. If asked about a player/striker/bowler name, say that clearly and share the current batting/bowling team score instead.\n\n` +
+      `PLAYERS: ${playerSummaryLines}\n\n` +
       `UPCOMING MATCHES:\n${upcomingList.join('\n')}\n\n` +
       `RECENT COMPLETED MATCHES:\n${completedText}`;
 
