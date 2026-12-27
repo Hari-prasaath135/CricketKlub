@@ -23,6 +23,11 @@ const EnvSchema = z.object({
   AI_API_KEY: z.string().optional().default(''),
   AI_MODEL: z.string().optional().default(''),
   AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
+  GROQ_STT_MODEL: z.string().optional().default('whisper-large-v3-turbo'),
+  SARVAM_API_KEY: z.string().optional().default(''),
+  SARVAM_TTS_MODEL: z.string().optional().default('bulbul:v3'),
+  SARVAM_TTS_SPEAKER: z.string().optional().default('simran'),
+  SARVAM_TTS_LANGUAGE: z.string().optional().default('en-IN'),
 });
 
 export type AppEnv = z.infer<typeof EnvSchema>;
